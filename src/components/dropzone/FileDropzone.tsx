@@ -1,7 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { File, FolderOpen, Loader2, UploadCloud } from "lucide-react";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isTauriEnvironment } from "../../lib/tauri";
 import { cn, formatBytes } from "../../lib/utils";
 
@@ -72,6 +72,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isPackagingFolder, setIsPackagingFolder] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Tauri v2 drag-and-drop listener
   useEffect(() => {
@@ -121,17 +122,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
         onFileSelected(selected, name);
       }
     } else {
-      // Browser fallback file input
-      const input = document.createElement("input");
-      input.type = "file";
-      if (acceptDencOnly) input.accept = ".denc";
-      input.onchange = (e) => {
-        const file = (e.target as HTMLInputElement).files?.[0];
-        if (file) {
-          onFileSelected(file.name, file.name, file.size, file);
-        }
-      };
-      input.click();
+      fileInputRef.current?.click();
     }
   };
 
@@ -291,6 +282,19 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
             : "border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900/60",
       )}
     >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={acceptDencOnly ? ".denc" : undefined}
+        className="hidden"
+        data-testid={acceptDencOnly ? "denc-file-input" : "payload-file-input"}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            onFileSelected(file.name, file.name, file.size, file);
+          }
+        }}
+      />
       <div
         className={cn(
           "mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border transition-all duration-300",

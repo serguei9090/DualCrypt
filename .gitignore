@@ -19,6 +19,8 @@ __pycache__/
 
 # Scratch and transient files
 /scratch/
+/demo/.raw_video/
+/demo/.ephemeral/
 /release_credentials/
 *.jks
 *.keystore

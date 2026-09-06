@@ -8,6 +8,8 @@
 [![Web Client](https://img.shields.io/badge/Web%20Client-Live%20Demo-10b981)](https://serguei9090.github.io/DualCrypt/)
 [![License: DualCrypt 1.0](https://img.shields.io/badge/License-DualCrypt%20Source--Available%201.0-blue.svg)](LICENSE.md)
 
+![DualCrypt Enterprise Walkthrough](https://raw.githubusercontent.com/serguei9090/DualCrypt/main/docs/assets/demo.gif)
+
 > [!NOTE]
 > **Production Releases Ready**: Download pre-compiled native installers for Windows, macOS, Linux, and Android from the **[GitHub Releases Page](https://github.com/serguei9090/DualCrypt/releases/tag/v0.5.5)** or try the **[Zero-Knowledge Web Client](https://serguei9090.github.io/DualCrypt/)**.
 
@@ -37,6 +39,57 @@ Traditional encryption creates a dangerous single point of failure: if one passw
  Cust 1  Cust 2  Cust 3  Cust 4                                v
  (Pass)  (.dkey) (Yubi)  (ML-KEM)                     [ Authenticated .denc ]
 ```
+
+---
+
+## 📸 Screenshots & End-to-End Walkthrough
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshot-01-dashboard.png" alt="DualCrypt Dashboard" />
+      <p align="center"><b>Dashboard & Quorum Configurator</b>: Select <i>k</i>-of-<i>n</i> threshold and cryptographic parameters.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshot-03-governance-manifest.png" alt="Provenance Passport" />
+      <p align="center"><b>Provenance Passport</b>: Embed security classification, organizational scope, and timelocks.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshot-05-shares-complete.png" alt="Encryption Completed" />
+      <p align="center"><b>Shares & Container Generation</b>: Authenticated <code>.denc</code> container and escrow key material.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshot-06-decrypt-container-loaded.png" alt="Container Inspected" />
+      <p align="center"><b>Container Header Inspection</b>: Real-time validation of cipher, parameters, and 0/2 threshold meter.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshot-07-custodian1-verified.png" alt="Custodian 1 Verified" />
+      <p align="center"><b>Threshold Progress</b>: Custodian 1 unlocks share, advancing the threshold meter to 1/2.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshot-08-quorum-met.png" alt="Quorum Met" />
+      <p align="center"><b>Quorum Attained</b>: Custodian 2 satisfies threshold (2/2 verified), unlocking master key reconstruction.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshot-09-decryption-success.png" alt="Decryption Success" />
+      <p align="center"><b>Decryption Complete</b>: AEAD stream integrity validated and original plaintext restored.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshot-10-audit-history.png" alt="Audit History" />
+      <p align="center"><b>Audit History</b>: Comprehensive immutable operational record of all cryptographic events.</p>
+    </td>
+  </tr>
+</table>
+
+🎬 **Full Resolution Video**: A high-definition recording of the full end-to-end workflow is available at [docs/assets/demo.mp4](docs/assets/demo.mp4).
+
+> 💡 **Maintainer Note**: When a UI/UX update makes media stale, re-run `bun run demo` to regenerate all screenshots, animated GIF, and video.
 
 ---
 

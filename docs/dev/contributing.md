@@ -25,6 +25,7 @@ Before submitting a Pull Request, verify that you have satisfied all items:
 4. [ ] **Memory Zeroization**: All master keys, intermediate shares, and plaintext buffers implement `zeroize::ZeroizeOnDrop` or explicit `.zeroize()` calls.
 5. [ ] **Target Isolation**: Mobile device emulators or mobile-specific views are **never** embedded inside the desktop user interface.
 6. [ ] **Documentation Synchronization**: When adding or altering a feature, UI tab, or CLI command, both `docs/` and `README.md` must be updated in the same commit.
+7. [ ] **Demo Media Updates**: When introducing UI/UX changes, re-run `bun run demo` to regenerate `docs/assets/demo.gif`, `demo.mp4`, and walkthrough screenshots.
 
 ---
 
