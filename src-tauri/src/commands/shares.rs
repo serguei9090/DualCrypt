@@ -197,7 +197,7 @@ pub fn save_all_keyfiles_zip(
     zip.start_file("README_CUSTODIAN_KEYS.txt", options)
         .map_err(|e| format!("Failed to add README to zip: {e}"))?;
     let readme_text = format!(
-        "DualCrypt Enterprise Key Share Archive\n\
+        "DualCrypt Key Share Archive\n\
         ========================================\n\
         Total Key Share / Token slots in this archive: {}\n\n\
         FILE FORMATS:\n\
@@ -209,7 +209,7 @@ pub fn save_all_keyfiles_zip(
         - The .pqc.pub public keys can be stored in public directories or sent to team members who encrypt future files on behalf of the custodian.\n\
         - If PIN/passphrase protection was enabled during export, the custodian must enter their PIN to unlock their key during decryption.\n\
         - Do NOT store all private keys on the same workstation or unencrypted channel.\n\
-        - To decrypt the container, the required quorum of custodians must provide their keys in DualCrypt Enterprise.\n",
+        - To decrypt the container, the required quorum of custodians must provide their keys in DualCrypt.\n",
         shares.len()
     );
     zip.write_all(readme_text.as_bytes())

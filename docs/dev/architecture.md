@@ -1,6 +1,6 @@
 # 🏛️ DualCrypt System Architecture & Technical Diagrams
 
-DualCrypt Enterprise is designed as a modular, multi-target cryptographic ecosystem. The system enforces strict separation of concerns across cryptographic primitives, platform runtimes, and user interfaces.
+DualCrypt is designed as a modular, multi-target cryptographic ecosystem. The system enforces strict separation of concerns across cryptographic primitives, platform runtimes, and user interfaces.
 
 ---
 

@@ -50,5 +50,5 @@ pub fn run() {
             get_local_web_server_status
         ])
         .run(tauri::generate_context!())
-        .expect("error while running DualCrypt Enterprise application");
+        .expect("error while running DualCrypt application");
 }

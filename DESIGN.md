@@ -1,7 +1,7 @@
-# 📐 Technical Design Document: DualCrypt Enterprise UI/UX & System Architecture
+# 📐 Technical Design Document: DualCrypt UI/UX & System Architecture
 
 **Document Standard:** Google Engineering Design Doc Standard (v2025/2026)  
-**Project:** DualCrypt Enterprise (Dual-Control & Threshold Encryption Platform)  
+**Project:** DualCrypt (Dual-Control & Threshold Encryption Platform)  
 **Status:** Approved & Active Implementation  
 **Target Environments:** Desktop (Tauri v2 / Native OS) & Web (Client-Side WebAssembly)  
 **Primary Stack:** Rust (`denc-core`), Tauri v2, React 19, TypeScript, Tailwind CSS, Bun  

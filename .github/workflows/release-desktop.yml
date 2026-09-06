@@ -73,7 +73,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tagName: ${{ github.ref_name || inputs.release_tag }}
-          releaseName: "DualCrypt Enterprise Desktop ${{ github.ref_name || inputs.release_tag }}"
+          releaseName: "DualCrypt Desktop ${{ github.ref_name || inputs.release_tag }}"
           releaseBody: "Automated multi-platform production release for DualCrypt Threshold & Dual-Control Encryption Platform."
           releaseDraft: false
           prerelease: false

@@ -15,7 +15,7 @@ export const SmtpPanel: React.FC = () => {
     security: "starttls",
     username: "",
     password: "",
-    from_name: "DualCrypt Enterprise Security",
+    from_name: "DualCrypt Security",
     from_email: "security-keys@company.com",
   });
 
@@ -141,7 +141,7 @@ export const SmtpPanel: React.FC = () => {
               required
               value={smtp.from_name}
               onChange={(e) => setSmtp({ ...smtp, from_name: e.target.value })}
-              placeholder="DualCrypt Enterprise Security"
+              placeholder="DualCrypt Security"
               className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
             />
           </div>

@@ -1,6 +1,6 @@
 # DualCrypt Demo Media Generator
 
-This directory contains the headless Playwright automation harness and `ffmpeg` video pipeline to capture and generate documentation demo media for DualCrypt Enterprise.
+This directory contains the headless Playwright automation harness and `ffmpeg` video pipeline to capture and generate documentation demo media for DualCrypt.
 
 ## Output Media Produced
 Media assets are saved into `docs/assets/`:

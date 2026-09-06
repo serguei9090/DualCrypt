@@ -1,6 +1,6 @@
 # 🔐 DualCrypt Cryptographic Specification
 
-This document details the exact cryptographic primitives, mathematical constructions, framing protocols, and security parameters used in DualCrypt Enterprise.
+This document details the exact cryptographic primitives, mathematical constructions, framing protocols, and security parameters used in DualCrypt.
 
 ---
 

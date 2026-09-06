@@ -1,6 +1,6 @@
 # 🚀 5-Minute Quickstart Guide
 
-This guide gets you up and running with **DualCrypt Enterprise** in five minutes. You will install the application, create your first multi-party encrypted container, and decrypt it using dual custody.
+This guide gets you up and running with **DualCrypt** in five minutes. You will install the application, create your first multi-party encrypted container, and decrypt it using dual custody.
 
 ---
 
@@ -11,7 +11,7 @@ This guide gets you up and running with **DualCrypt Enterprise** in five minutes
    * **Windows**: `DualCrypt-Setup.msi` or `.exe`
    * **macOS**: `DualCrypt.dmg` (Universal Apple Silicon & Intel)
    * **Linux**: `DualCrypt.AppImage` or `.deb`
-2. Run the installer and launch **DualCrypt Enterprise**.
+2. Run the installer and launch **DualCrypt**.
 
 ### Offline Mobile Authenticator (Android)
 1. Download `DualCrypt-Authenticator.apk` onto your Android phone.

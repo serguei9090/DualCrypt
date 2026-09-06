@@ -1,6 +1,6 @@
-# 🛡️ DualCrypt Enterprise Documentation Hub
+# 🛡️ DualCrypt Documentation Hub
 
-Welcome to the central documentation portal for **DualCrypt Enterprise** — the zero-trust multi-party threshold file encryption and disaster escrow platform engineered with **Rust (`denc-core`, `denc-cli`, `denc-wasm`)**, **Tauri v2**, **React 19**, **Tailwind CSS**, and **Capacitor Android**.
+Welcome to the central documentation portal for **DualCrypt** — the zero-trust multi-party threshold file encryption and disaster escrow platform engineered with **Rust (`denc-core`, `denc-cli`, `denc-wasm`)**, **Tauri v2**, **React 19**, **Tailwind CSS**, and **Capacitor Android**.
 
 ---
 

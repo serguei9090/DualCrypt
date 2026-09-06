@@ -1,8 +1,8 @@
 [package]
 name = "dualcrypt-app"
 version = "0.5.5"
-description = "DualCrypt Enterprise - Zero-Trust Threshold File Encryption Platform"
-authors = ["DualCrypt Enterprise"]
+description = "DualCrypt - Zero-Trust Threshold File Encryption Platform"
+authors = ["DualCrypt"]
 edition = "2021"
 
 [lib]

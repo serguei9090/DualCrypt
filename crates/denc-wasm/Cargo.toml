@@ -2,8 +2,8 @@
 name = "denc-wasm"
 version = "0.5.5"
 edition = "2021"
-authors = ["DualCrypt Enterprise"]
-description = "Zero-Knowledge WebAssembly (Wasm) Engine for DualCrypt Enterprise"
+authors = ["DualCrypt"]
+description = "Zero-Knowledge WebAssembly (Wasm) Engine for DualCrypt"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -1,6 +1,6 @@
-# 📖 DualCrypt Enterprise User Documentation
+# 📖 DualCrypt User Documentation
 
-Welcome to the **DualCrypt Enterprise User Guide Hub**. This section provides complete operational documentation for end-users, system administrators, security officers, and enterprise custodians.
+Welcome to the **DualCrypt User Guide Hub**. This section provides complete operational documentation for end-users, system administrators, security officers, and enterprise custodians.
 
 ---
 

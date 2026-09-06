@@ -1,6 +1,6 @@
 # DualCrypt Individual Contributor License Agreement (CLA)
 
-Thank you for your interest in contributing to **DualCrypt Enterprise** ("the Project").
+Thank you for your interest in contributing to **DualCrypt** ("the Project").
 
 To clarify the intellectual property license granted with Contributions from any person or entity, the Project Maintainer ("Licensor") must have a Contributor License Agreement ("CLA") on file that has been agreed to by each contributor.
 

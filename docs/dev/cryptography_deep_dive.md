@@ -1,6 +1,6 @@
 # 🔐 Cryptographic Specification & Deep Dive
 
-This document details the exact mathematical constructions, side-channel countermeasures, post-quantum algorithms, and cryptographic hygiene rules enforced across DualCrypt Enterprise.
+This document details the exact mathematical constructions, side-channel countermeasures, post-quantum algorithms, and cryptographic hygiene rules enforced across DualCrypt.
 
 ---
 

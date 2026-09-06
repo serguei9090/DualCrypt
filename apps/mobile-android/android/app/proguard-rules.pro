@@ -1,4 +1,4 @@
-# DualCrypt Enterprise Android ProGuard / R8 Protection & Obfuscation Rules
+# DualCrypt Android ProGuard / R8 Protection & Obfuscation Rules
 
 # Optimize and shrink code
 -repackageclasses ''

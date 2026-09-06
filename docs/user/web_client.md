@@ -1,6 +1,6 @@
 # 🌐 Zero-Knowledge Web Client & Local Server Guide
 
-DualCrypt Enterprise includes a 100% client-side **WebAssembly (WASM)** decryptor and a standalone local HTTP server.
+DualCrypt includes a 100% client-side **WebAssembly (WASM)** decryptor and a standalone local HTTP server.
 
 ---
 

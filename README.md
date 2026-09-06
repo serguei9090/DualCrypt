@@ -1,4 +1,4 @@
-# 🛡️ DualCrypt Enterprise
+# 🛡️ DualCrypt
 
 > **Zero-Trust Multi-Party Threshold File Encryption & Disaster Escrow Platform**  
 > Engineered with **Rust (`denc-core`, `denc-cli`, `denc-wasm`)**, **Tauri v2**, **React 19**, and **Tailwind CSS**.
@@ -8,7 +8,7 @@
 [![Web Client](https://img.shields.io/badge/Web%20Client-Live%20Demo-10b981)](https://serguei9090.github.io/DualCrypt/)
 [![License: DualCrypt 1.0](https://img.shields.io/badge/License-DualCrypt%20Source--Available%201.0-blue.svg)](LICENSE.md)
 
-![DualCrypt Enterprise Walkthrough](https://raw.githubusercontent.com/serguei9090/DualCrypt/main/docs/assets/demo.gif)
+![DualCrypt Walkthrough](https://raw.githubusercontent.com/serguei9090/DualCrypt/main/docs/assets/demo.gif)
 
 > [!NOTE]
 > **Production Releases Ready**: Download pre-compiled native installers for Windows, macOS, Linux, and Android from the **[GitHub Releases Page](https://github.com/serguei9090/DualCrypt/releases/tag/v0.5.5)** or try the **[Zero-Knowledge Web Client](https://serguei9090.github.io/DualCrypt/)**.
@@ -17,7 +17,7 @@
 
 ## 🌟 Executive Overview
 
-**DualCrypt Enterprise** is a high-assurance, zero-trust cryptographic system designed for organizations where sensitive data must **never be controlled by a single individual**. 
+**DualCrypt** is a high-assurance, zero-trust cryptographic system designed for organizations where sensitive data must **never be controlled by a single individual**. 
 
 Traditional encryption creates a dangerous single point of failure: if one password is leaked, data is compromised; if that person leaves or loses the key, data is permanently lost. **DualCrypt** solves this by implementing **$k$-of-$n$ threshold secret sharing** alongside streaming Authenticated Encryption with Associated Data (AEAD) and **NIST FIPS 203 Post-Quantum Cryptography**.
 
@@ -270,7 +270,7 @@ denc encrypt release_v2.tar.gz \
   --pqc 2:"Bob (VP Engineering)" \
   --classification "TOP_SECRET" \
   --purpose "Automated Production Release" \
-  --organization "DualCrypt Enterprise Security" \
+  --organization "DualCrypt Security" \
   --author-signing-key "$CI_RELEASE_DSA_PRIVATE_KEY" \
   --author-label "CI Automated Release Bot" \
   --json
@@ -545,7 +545,7 @@ bun run mobile:build
 ## 📜 Licensing & Contributor Governance
 
 ### 1. Primary License: DualCrypt Source-Available License ([LICENSE.md](file:///LICENSE.md))
-DualCrypt Enterprise is licensed under the **[DualCrypt Source-Available License](file:///LICENSE.md)**:
+DualCrypt is licensed under the **[DualCrypt Source-Available License](file:///LICENSE.md)**:
 
 * **🆓 Free Use Grant**: Use of the software is granted **100% free of charge** for:
   - Personal, study, educational, academic, and non-commercial research purposes.

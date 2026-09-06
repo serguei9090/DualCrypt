@@ -1,6 +1,6 @@
-# 📖 DualCrypt Enterprise User Guide
+# 📖 DualCrypt User Guide
 
-Welcome to the **DualCrypt Enterprise User Guide**. This document walks through all primary features and workflows.
+Welcome to the **DualCrypt User Guide**. This document walks through all primary features and workflows.
 
 ---
 
@@ -18,7 +18,7 @@ Welcome to the **DualCrypt Enterprise User Guide**. This document walks through 
 
 ## 1. Encrypting Files & Directories
 
-1. Launch **DualCrypt Enterprise**.
+1. Launch **DualCrypt**.
 2. Drag and drop any single file (PDF, ZIP, DB, video) or an entire directory into the **Source File Dropzone**.
 3. Choose your encryption algorithm:
    * **AES-256-GCM** (Default, NIST compliant, Hardware accelerated).

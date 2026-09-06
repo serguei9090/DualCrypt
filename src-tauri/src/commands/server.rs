@@ -66,7 +66,7 @@ pub async fn start_local_web_server(host: String, port: u16) -> Result<WebServer
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>DualCrypt Enterprise Web</title>
+  <title>DualCrypt Web</title>
   <style>
     body { background: #070a12; color: #f1f5f9; font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
     .card { background: #0f172a; border: 1px solid #334155; padding: 2.5rem; border-radius: 1.25rem; max-width: 540px; text-align: center; box-shadow: 0 0 40px rgba(6,182,212,0.2); }
@@ -79,7 +79,7 @@ pub async fn start_local_web_server(host: String, port: u16) -> Result<WebServer
 <body>
   <div class="card">
     <span class="badge">● LOCAL ENGINE ONLINE</span>
-    <h1>🛡️ DualCrypt Enterprise Web</h1>
+    <h1>🛡️ DualCrypt Web</h1>
     <p>Zero-Trust Threshold Cryptography & Disaster Key Escrow Service.</p>
     <p>Your local workstation is serving the DualCrypt zero-knowledge decryption and inspection interface.</p>
     <div class="footer">Zero-Knowledge Guarantee: Cryptographic keys never leave local RAM.</div>

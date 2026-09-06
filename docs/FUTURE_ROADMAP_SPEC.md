@@ -1,4 +1,4 @@
-# 🔮 DualCrypt Enterprise: Future Roadmap & Technical Specifications
+# 🔮 DualCrypt: Future Roadmap & Technical Specifications
 
 This document outlines the detailed architecture, problem statements, cryptographic mechanics, and implementation plans for the next-generation enterprise features on the DualCrypt roadmap.
 

@@ -1,6 +1,6 @@
 # 🔒 Comprehensive Encryption & Quorum Guide
 
-DualCrypt Enterprise allows you to encrypt files of any size (from small documents to multi-terabyte datasets) and entire directory hierarchies into authenticated `.denc` binary containers.
+DualCrypt allows you to encrypt files of any size (from small documents to multi-terabyte datasets) and entire directory hierarchies into authenticated `.denc` binary containers.
 
 ---
 

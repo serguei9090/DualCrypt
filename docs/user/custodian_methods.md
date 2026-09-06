@@ -1,6 +1,6 @@
 # 👥 Custodian Authentication Methods Guide
 
-DualCrypt Enterprise supports four enterprise-grade authentication methods for individual custodian shares. Different custodians in the same quorum can use different methods (e.g. Custodian 1 uses Passphrase, Custodian 2 uses YubiKey, Custodian 3 uses Post-Quantum KEM).
+DualCrypt supports four enterprise-grade authentication methods for individual custodian shares. Different custodians in the same quorum can use different methods (e.g. Custodian 1 uses Passphrase, Custodian 2 uses YubiKey, Custodian 3 uses Post-Quantum KEM).
 
 ---
 

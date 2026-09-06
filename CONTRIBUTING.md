@@ -1,6 +1,6 @@
-# 🤝 Contributing to DualCrypt Enterprise
+# 🤝 Contributing to DualCrypt
 
-Thank you for your interest in contributing to **DualCrypt Enterprise**!
+Thank you for your interest in contributing to **DualCrypt**!
 
 Please see our comprehensive engineering guide in [docs/dev/contributing.md](docs/dev/contributing.md) for full architecture standards, cryptographic hygiene, and development setup.
 

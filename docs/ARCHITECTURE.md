@@ -1,6 +1,6 @@
-# 🏛️ DualCrypt Enterprise Architecture
+# 🏛️ DualCrypt Architecture
 
-DualCrypt Enterprise is architected as a modular, multi-target, zero-trust cryptographic platform. The system enforces strict separation of concerns across cryptographic primitives, platform runtimes, and user interfaces.
+DualCrypt is architected as a modular, multi-target, zero-trust cryptographic platform. The system enforces strict separation of concerns across cryptographic primitives, platform runtimes, and user interfaces.
 
 ```mermaid
 graph TD

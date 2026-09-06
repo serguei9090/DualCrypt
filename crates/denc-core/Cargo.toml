@@ -2,7 +2,7 @@
 name = "denc-core"
 version = "0.5.5"
 edition = "2021"
-authors = ["DualCrypt Enterprise"]
+authors = ["DualCrypt"]
 description = "High-assurance threshold and dual-custody cryptographic engine"
 
 [dependencies]

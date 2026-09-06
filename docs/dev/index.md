@@ -1,6 +1,6 @@
-# 🛠️ DualCrypt Enterprise Developer & Architecture Hub
+# 🛠️ DualCrypt Developer & Architecture Hub
 
-Welcome to the **Developer & Engineering Documentation Hub** for DualCrypt Enterprise. This section details the internal architecture, mathematical cryptographic foundations, binary formats, local environment setup, and CI/CD pipelines.
+Welcome to the **Developer & Engineering Documentation Hub** for DualCrypt. This section details the internal architecture, mathematical cryptographic foundations, binary formats, local environment setup, and CI/CD pipelines.
 
 ---
 

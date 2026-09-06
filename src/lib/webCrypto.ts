@@ -195,8 +195,7 @@ export async function executeWebEncryption(
   onProgress: (payload: ProgressPayload) => void,
 ): Promise<EncryptResponse> {
   const payloadBytes =
-    request.file_bytes ||
-    new TextEncoder().encode("DualCrypt Enterprise Zero-Knowledge Web Payload");
+    request.file_bytes || new TextEncoder().encode("DualCrypt Zero-Knowledge Web Payload");
   const totalBytes = payloadBytes.length;
 
   const wasm = await getWasmModule();

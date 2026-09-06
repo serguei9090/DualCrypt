@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 #[derive(Parser)]
 #[command(
     name = "denc",
-    author = "DualCrypt Enterprise Security",
+    author = "DualCrypt Security",
     version = "2.0.0",
     about = "Zero-Trust Multi-Party Threshold File Encryption & Automation CLI",
-    long_about = "DualCrypt Enterprise CLI - High-assurance threshold file encryption, post-quantum cryptography (NIST FIPS 203 ML-KEM / FIPS 204 ML-DSA), automated CI/CD pipeline integration, container inspection, key generation, and local web serving.",
+    long_about = "DualCrypt CLI - High-assurance threshold file encryption, post-quantum cryptography (NIST FIPS 203 ML-KEM / FIPS 204 ML-DSA), automated CI/CD pipeline integration, container inspection, key generation, and local web serving.",
     after_help = "EXAMPLES:\n  # Quick 2-of-2 Post-Quantum Encryption for CI/CD:\n  denc encrypt release.tar.gz -o release.denc --key-dir /tmp/keys --pqc 1:\"Alice (SecOps)\" --pqc 2:\"Bob (Infra)\" --json\n\n  # Encrypt using a YAML recipe file:\n  denc encrypt --config ci_recipe.yaml --json\n\n  # Decrypt using custodian PQC key files:\n  denc decrypt release.denc -o restored.tar.gz -f 1:/tmp/keys/custodian_1.pqc -f 2:/tmp/keys/custodian_2.pqc\n\n  # Inspect container header & verify ML-DSA-65 signature:\n  denc inspect release.denc\n\n  # Generate standalone NIST FIPS 203 ML-KEM-768 keypair:\n  denc pqc-keygen -a kem --json\n\n  # Start local web server:\n  denc serve --host 127.0.0.1 --port 8080"
 )]
 struct Cli {
@@ -1238,7 +1238,7 @@ async fn handle_serve(host: String, port: u16) -> Result<(), Box<dyn std::error:
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>DualCrypt Enterprise Web</title>
+  <title>DualCrypt Web</title>
   <style>
     body { background: #070a12; color: #f1f5f9; font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
     .card { background: #0f172a; border: 1px solid #334155; padding: 2rem; border-radius: 1rem; max-width: 500px; text-align: center; box-shadow: 0 0 30px rgba(6,182,212,0.2); }
@@ -1250,7 +1250,7 @@ async fn handle_serve(host: String, port: u16) -> Result<(), Box<dyn std::error:
 <body>
   <div class="card">
     <span class="badge">SERVER ACTIVE</span>
-    <h1>🛡️ DualCrypt Enterprise Web</h1>
+    <h1>🛡️ DualCrypt Web</h1>
     <p>Zero-Trust Threshold Cryptography & Disaster Recovery Platform.</p>
     <p>WebAssembly (Wasm) cryptographic engine active.</p>
   </div>

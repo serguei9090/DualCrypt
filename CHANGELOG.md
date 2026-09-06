@@ -1,6 +1,6 @@
-# 📋 DualCrypt Enterprise Changelog
+# 📋 DualCrypt Changelog
 
-All notable changes to the **DualCrypt Enterprise** platform are documented in this file.
+All notable changes to the **DualCrypt** platform are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
@@ -126,7 +126,7 @@ Version `0.5.1` introduces a dedicated **About DualCrypt & Feedback Portal** in 
 ## [0.5.0] - 2026-08-24
 
 ### 🌟 Release Highlights
-Version `0.5.0` establishes the unified **DualCrypt Enterprise** brand identity, adds **Zero-Knowledge Encrypted-at-Rest Storage** for the Android Authenticator, streamlines the **Optical Air-Gap Webcam Handshake**, and integrates complete **GitHub Actions CI/CD automation** for multi-platform desktop, web, and signed Android packaging.
+Version `0.5.0` establishes the unified **DualCrypt** brand identity, adds **Zero-Knowledge Encrypted-at-Rest Storage** for the Android Authenticator, streamlines the **Optical Air-Gap Webcam Handshake**, and integrates complete **GitHub Actions CI/CD automation** for multi-platform desktop, web, and signed Android packaging.
 
 ---
 

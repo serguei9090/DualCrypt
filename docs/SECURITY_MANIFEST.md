@@ -1,4 +1,4 @@
-# 🛡️ DualCrypt Enterprise Security & Assurance Manifest
+# 🛡️ DualCrypt Security & Assurance Manifest
 
 > **Zero-Trust Multi-Party Threshold Cryptography, Key Protection & Memory Safety Specification**  
 > *Authoritative Security Manifest for Enterprise Security Auditors, DevOps Architects, and SecOps Teams.*
@@ -25,7 +25,7 @@ Traditional file encryption systems suffer from an existential single point of f
 * **Compromise Risk**: If a single passphrase or private key is stolen, the entire dataset is breached.
 * **Loss Risk**: If a sole keyholder departs, loses their key, or becomes incapacitated, organizational data is permanently unrecoverable.
 
-**DualCrypt Enterprise** replaces single-custodian vulnerabilities with **$k$-of-$n$ threshold multi-party cryptography**, **NIST FIPS 203/204 Post-Quantum Cryptography**, and **$O(1)$ memory-safe streaming pipelines**. Plaintext is never encrypted under human passwords directly; instead, it is encrypted under an ephemeral 256-bit Data Encryption Key (DEK) that is mathematically fragmented using Shamir's Secret Sharing over $\text{GF}(256)$.
+**DualCrypt** replaces single-custodian vulnerabilities with **$k$-of-$n$ threshold multi-party cryptography**, **NIST FIPS 203/204 Post-Quantum Cryptography**, and **$O(1)$ memory-safe streaming pipelines**. Plaintext is never encrypted under human passwords directly; instead, it is encrypted under an ephemeral 256-bit Data Encryption Key (DEK) that is mathematically fragmented using Shamir's Secret Sharing over $\text{GF}(256)$.
 
 ```
                       +----------------------------------+

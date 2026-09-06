@@ -1,6 +1,6 @@
 # 📂 Codebase Anatomy & Monorepo Structure
 
-This guide provides a comprehensive tour of the DualCrypt Enterprise monorepo, its component boundaries, and internal interfaces.
+This guide provides a comprehensive tour of the DualCrypt monorepo, its component boundaries, and internal interfaces.
 
 ---
 

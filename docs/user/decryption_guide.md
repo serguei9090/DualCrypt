@@ -1,6 +1,6 @@
 # 🔓 Comprehensive Decryption & Quorum Verification Guide
 
-This guide describes how to inspect, verify, and decrypt authenticated `.denc` containers using DualCrypt Enterprise Desktop, Web Client, or CLI.
+This guide describes how to inspect, verify, and decrypt authenticated `.denc` containers using DualCrypt Desktop, Web Client, or CLI.
 
 ---
 
@@ -23,7 +23,7 @@ DualCrypt registers native OS file associations for `.denc` files. When you doub
 3. The container header is immediately parsed, verified, and displayed.
 
 ### Method B: Drag and Drop into DualCrypt
-1. Open DualCrypt Enterprise and switch to the **Decrypt** tab.
+1. Open DualCrypt and switch to the **Decrypt** tab.
 2. Drag and drop any `.denc` file onto the dropzone, or click **Select .denc File**.
 
 ---

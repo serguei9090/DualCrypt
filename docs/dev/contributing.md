@@ -1,6 +1,6 @@
 # 🤝 Contributing & Engineering Standards
 
-Thank you for contributing to **DualCrypt Enterprise**! This document establishes the engineering guidelines, cryptographic review requirements, and pre-commit quality gates required for all contributions.
+Thank you for contributing to **DualCrypt**! This document establishes the engineering guidelines, cryptographic review requirements, and pre-commit quality gates required for all contributions.
 
 ---
 

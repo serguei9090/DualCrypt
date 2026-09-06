@@ -35,7 +35,7 @@ export const AboutPanel: React.FC = () => {
             <h3 className="text-base font-bold text-slate-100">About DualCrypt</h3>
           </div>
           <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-full bg-cyan-950/80 text-cyan-400 border border-cyan-800/60">
-            v0.5.5 Enterprise
+            v0.5.5
           </span>
         </div>
         <p className="text-xs text-slate-400 mt-1">

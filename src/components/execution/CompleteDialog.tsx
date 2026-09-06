@@ -260,7 +260,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         }
       } else {
         const bundle = {
-          description: "DualCrypt Enterprise Key Shares & Post-Quantum Tokens",
+          description: "DualCrypt Key Shares & Post-Quantum Tokens",
           timestamp: new Date().toISOString(),
           shares: exportedShares,
         };

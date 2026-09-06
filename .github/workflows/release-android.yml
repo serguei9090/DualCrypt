@@ -54,7 +54,7 @@ jobs:
             -keysize 2048 \
             -validity 10000 \
             -alias dualcrypt \
-            -dname "CN=DualCrypt, OU=Security, O=DualCrypt Enterprise, L=San Francisco, ST=CA, C=US" \
+            -dname "CN=DualCrypt, OU=Security, O=DualCrypt, L=San Francisco, ST=CA, C=US" \
             -storepass "$RELEASE_PASS" \
             -keypass "$RELEASE_PASS"
           echo "KEYSTORE_PATH=$HOME/keystore/release.jks" >> $GITHUB_ENV

@@ -96,10 +96,10 @@ pub async fn test_smtp_connection(
     let email = Message::builder()
         .from(from_header.parse().map_err(|e| format!("Invalid 'from' email format: {e}"))?)
         .to(test_recipient.parse().map_err(|e| format!("Invalid test recipient format: {e}"))?)
-        .subject("DualCrypt Enterprise - SMTP Connection Test")
+        .subject("DualCrypt - SMTP Connection Test")
         .header(ContentType::TEXT_PLAIN)
         .body(
-            "Greetings from DualCrypt Enterprise.\n\n\
+            "Greetings from DualCrypt.\n\n\
             This is an automated verification email confirming that your SMTP server parameters are correctly configured for secure custodian key dispatch.\n\n\
             Zero-Trust Threshold Cryptography Platform."
                 .to_string(),
@@ -147,12 +147,12 @@ pub async fn send_custodian_key_email(
 
     let body_text = format!(
         "Hello {},\n\n\
-        You have been designated as an authorized cryptographic custodian in DualCrypt Enterprise.\n\n\
+        You have been designated as an authorized cryptographic custodian in DualCrypt.\n\n\
         Attached to this email is your cryptographic key share ({}) required for multi-party file reconstruction.\n\
         {}{}\n\
         INSTRUCTIONS FOR DECRYPTION:\n\
         1. Download and save the attached .dkey file.\n\
-        2. Open DualCrypt Enterprise and switch to the 'Quorum Unlock & Decrypt' tab.\n\
+        2. Open DualCrypt and switch to the 'Quorum Unlock & Decrypt' tab.\n\
         3. Provide this .dkey file to fulfill your custodian authorization requirement.\n\n\
         DualCrypt Zero-Trust Governance Team",
         request.custodian_label,

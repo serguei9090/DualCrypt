@@ -19,7 +19,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold tracking-tight text-slate-100">
-                DualCrypt <span className="text-cyan-400">Enterprise</span>
+                Dual<span className="text-cyan-400">Crypt</span>
               </h1>
               <span className="rounded-full border border-cyan-500/30 bg-cyan-950/50 px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan-300">
                 v0.5.5

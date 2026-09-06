@@ -1,6 +1,6 @@
 # ⚙️ CI/CD & Automated Pipelines Guide
 
-This document provides production-ready code snippets and scripts for automating DualCrypt Enterprise builds, cryptographic testing, quality gates, and automated container encryption in Continuous Integration pipelines.
+This document provides production-ready code snippets and scripts for automating DualCrypt builds, cryptographic testing, quality gates, and automated container encryption in Continuous Integration pipelines.
 
 ---
 
@@ -149,7 +149,7 @@ You can save this script as `scripts/ci_test_runner.sh` to run the entire verifi
 ```bash
 #!/usr/bin/env bash
 # ==============================================================================
-# DualCrypt Enterprise: Local Quality Gate & CI Test Runner
+# DualCrypt: Local Quality Gate & CI Test Runner
 # ==============================================================================
 set -euo pipefail
 
@@ -252,7 +252,7 @@ uv run scripts/denc_automation.py
 ```python
 #!/usr/bin/env python3
 """
-DualCrypt Enterprise - Programmatic CI/CD Automation Helper
+DualCrypt - Programmatic CI/CD Automation Helper
 Executed via `uv run` for zero global dependency clutter.
 """
 
@@ -275,7 +275,7 @@ def run_command(cmd: list[str]) -> tuple[int, str, str]:
 
 
 def main():
-    print("🚀 DualCrypt Enterprise: Starting Python Automation Pipeline")
+    print("🚀 DualCrypt: Starting Python Automation Pipeline")
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)

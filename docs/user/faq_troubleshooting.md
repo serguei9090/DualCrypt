@@ -1,6 +1,6 @@
 # ❓ Troubleshooting, Diagnostics & FAQ
 
-This guide provides answers to frequently asked questions and troubleshooting steps for common error states in DualCrypt Enterprise.
+This guide provides answers to frequently asked questions and troubleshooting steps for common error states in DualCrypt.
 
 ---
 

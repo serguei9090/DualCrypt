@@ -1,6 +1,6 @@
 # 🏛️ Key Escrow & Post-Quantum Vault Guide
 
-The **Key Escrow Vault** tab in DualCrypt Enterprise provides comprehensive management for asymmetric Post-Quantum keypairs, digital signature certificates, and disaster recovery keys.
+The **Key Escrow Vault** tab in DualCrypt provides comprehensive management for asymmetric Post-Quantum keypairs, digital signature certificates, and disaster recovery keys.
 
 ---
 

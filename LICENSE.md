@@ -1,10 +1,10 @@
 DualCrypt Source-Available License 1.0
 
 Licensor:
-    Serguei (serguei@aiopsforge.com) / DualCrypt Enterprise
+    Serguei (serguei@aiopsforge.com) / DualCrypt
 
 Software:
-    DualCrypt Enterprise (including denc-core, denc-cli, denc-wasm, desktop and mobile applications).
+    DualCrypt (including denc-core, denc-cli, denc-wasm, desktop and mobile applications).
 
 --------------------------------------------------------------------------------
 
