@@ -1,5 +1,17 @@
 # 🛡️ DualCrypt
 
+> [!NOTE]
+> ### 🎓 Educational & Academic Research Notice
+> This project is a personal learning and portfolio project developed strictly for **educational purposes, academic research, and exploring emerging technical concepts** (AI systems, cloud infrastructure, SRE, and modern software architectures).
+>
+> - **Status:** Personal Sandbox / Portfolio Piece.
+> - **Terms of Use:** Free for personal exploration, educational study, and non-commercial research.
+> - **Production / Commercial Use:** For enterprise or commercial production usage, prior authorization and permission from the author are required.
+> - **Purpose:** Academic research, technical skill development, and architectural prototyping.
+
+---
+
+
 > **Zero-Trust Multi-Party Threshold File Encryption & Disaster Escrow Platform**  
 > Engineered with **Rust (`denc-core`, `denc-cli`, `denc-wasm`)**, **Tauri v2**, **React 19**, and **Tailwind CSS**.
 
