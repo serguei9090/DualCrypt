@@ -1,8 +1,15 @@
 # 🛡️ DualCrypt
 
 > [!NOTE]
-> ### 🎓 Educational & Academic Research Notice
-> This project is a personal learning and portfolio project developed strictly for **educational purposes, academic research, and exploring emerging technical concepts** (AI systems, cloud infrastructure, SRE, and modern software architectures).
+> ### 🎓 Educational Sandbox & Source-Available Notice
+> This project is engineered for **educational research, cryptographic exploration, and academic prototyping**.
+> - **Status:** Personal Sandbox / Portfolio Demonstration.
+> - **Personal & Educational Use:** 100% free for personal study, academic research, and evaluation.
+> - **Commercial / Production Use:** Free use is granted to qualifying early-stage startups; commercial enterprise deployment requires prior written authorization. See [LICENSE](LICENSE) for details.
+
+---
+
+
 >
 > - **Status:** Personal Sandbox / Portfolio Piece.
 > - **Terms of Use:** Free for personal exploration, educational study, and non-commercial research.
@@ -568,4 +575,3 @@ DualCrypt is licensed under the **[DualCrypt Source-Available License](file:///L
 
 ### 2. Contributor License Agreement (CLA)
 To ensure long-term architectural integrity and licensing rights, all contributors submitting pull requests must agree to the automated **[Contributor License Agreement (CLA)](file:///CLA.md)** via the repository's CLA bot.
-
