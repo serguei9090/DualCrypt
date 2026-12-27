@@ -114,3 +114,44 @@ jobs:
           files: dist-android/*
           draft: false
           prerelease: false
+
+  finalize-android:
+    name: 🔐 Publish Android Checksums & SLSA Attestations
+    needs: build-android-signed
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download Android Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dualcrypt-android-packages
+          path: dist-android
+
+      - name: Generate SHA256SUMS-android.txt
+        run: |
+          cd dist-android
+          find . -maxdepth 1 -type f \( -name '*.apk' -o -name '*.aab' \) -printf '%f\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum > ../SHA256SUMS-android.txt
+          cat ../SHA256SUMS-android.txt
+          test -s ../SHA256SUMS-android.txt
+
+      - name: Generate SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist-android/*.apk
+            dist-android/*.aab
+
+      - name: Attach SHA256SUMS-android.txt to GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name || inputs.release_tag }}
+          files: SHA256SUMS-android.txt
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false

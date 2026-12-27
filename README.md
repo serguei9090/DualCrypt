@@ -510,8 +510,21 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **CI Quality Gate** | [`.github/workflows/ci.yml`](file:///.github/workflows/ci.yml) | Push & PR (`main`, `master`) | Biome check, Cargo tests, WASM build, Desktop & Android build tests. |
 | **GitHub Pages** | [`.github/workflows/deploy-pages.yml`](file:///.github/workflows/deploy-pages.yml) | Push to `main`/`master` | Live Zero-Knowledge in-browser decryptor & mobile portal. |
-| **Desktop Releases** | [`.github/workflows/release-desktop.yml`](file:///.github/workflows/release-desktop.yml) | Tags `v*` or Manual Dispatch | Multi-OS binaries: Windows (`.msi`, `.exe`), Linux (`.deb`, `.AppImage`), macOS (`.dmg`). |
-| **Signed Android** | [`.github/workflows/release-android.yml`](file:///.github/workflows/release-android.yml) | Tags `v*` or Manual Dispatch | Cryptographically signed `.apk` and Google Play `.aab` bundles. |
+| **Desktop Releases** | [`.github/workflows/release-desktop.yml`](file:///.github/workflows/release-desktop.yml) | Tags `v*` or Manual Dispatch | Multi-OS binaries: Windows (`.msi`, `.exe`), Linux (`.deb`, `.AppImage`), macOS (`.dmg`), standalone `denc` CLI binaries, `SHA256SUMS-desktop.txt`, and SLSA provenance attestations. |
+| **Signed Android** | [`.github/workflows/release-android.yml`](file:///.github/workflows/release-android.yml) | Tags `v*` or Manual Dispatch | Cryptographically signed `.apk` and Google Play `.aab` bundles, `SHA256SUMS-android.txt`, and SLSA provenance attestations. |
+
+### 🔍 Verifying Release Integrity & Provenance
+
+Every release publishes per-workflow SHA-256 checksum manifests (`SHA256SUMS-desktop.txt` and `SHA256SUMS-android.txt`) and SLSA build provenance attestations signed via GitHub Actions OIDC:
+
+```bash
+# 1. Verify file integrity against the published SHA-256 manifest
+sha256sum -c SHA256SUMS-desktop.txt
+sha256sum -c SHA256SUMS-android.txt
+
+# 2. Verify SLSA build provenance for any downloaded desktop, CLI, or Android binary
+gh attestation verify <downloaded-asset> --repo serguei9090/DualCrypt
+```
 
 ### 🔐 Configuring GitHub Repository Secrets
 
