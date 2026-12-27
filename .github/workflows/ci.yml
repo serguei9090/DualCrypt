@@ -28,11 +28,11 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install Biome Globally
-        run: bun add -g @biomejs/biome
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
 
       - name: Run Biome Check
-        run: biome check .
+        run: bunx biome check .
 
   rust-crypto-core:
     name: 🔒 Rust Cryptographic Tests & Cargo Check

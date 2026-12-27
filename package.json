@@ -14,6 +14,7 @@
     "mobile:build": "bun --cwd apps/mobile-android build",
     "format": "biome format --write .",
     "lint": "biome check --write .",
+    "lint:check": "biome check .",
     "demo": "bun run demo:capture && bun run demo:convert",
     "demo:capture": "node --experimental-strip-types demo/capture.ts",
     "demo:convert": "node --experimental-strip-types demo/convert.ts"
@@ -32,7 +33,7 @@
     "tailwind-merge": "^3.0.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
+    "@biomejs/biome": "2.4.15",
     "@tauri-apps/cli": "^2.2.0",
     "@types/node": "^22.13.4",
     "@types/qrcode": "^1.5.6",
