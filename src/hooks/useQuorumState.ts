@@ -2,6 +2,41 @@ import { useMemo, useState } from "react";
 import type { AuthMethod } from "../components/quorum/CustodianCard";
 import type { CustodianState } from "../components/quorum/CustodianGrid";
 
+export const MIN_QUORUM_VALUE = 2;
+export const MAX_QUORUM_VALUE = 16;
+
+export function getCustodianEncryptIssue(custodian: CustodianState): string | null {
+  const displayName = custodian.label.trim() || `Custodian ${custodian.custodianId}`;
+
+  if (custodian.authType === "passphrase") {
+    if (!custodian.passphrase || custodian.passphrase.trim().length === 0) {
+      return `${displayName} needs a passphrase`;
+    }
+    if (!custodian.isVerified) {
+      return `${displayName} needs to be confirmed`;
+    }
+    return null;
+  }
+
+  if (!custodian.isVerified) {
+    if (custodian.authType === "keyfile") {
+      return `${displayName} needs Key File (.dkey) confirmation`;
+    }
+    if (custodian.authType === "yubikey") {
+      return `${displayName} needs YubiKey binding`;
+    }
+    if (custodian.authType === "pqc" || custodian.authType === "postquantum") {
+      return `${displayName} needs PQC KEM confirmation`;
+    }
+    if (custodian.authType === "otp") {
+      return `${displayName} needs OTP verification`;
+    }
+    return `${displayName} needs to be confirmed`;
+  }
+
+  return null;
+}
+
 export function useQuorumState(initialK = 2, initialN = 2) {
   const [thresholdK, setThresholdK] = useState(initialK);
   const [totalN, setTotalN] = useState(initialN);
@@ -17,10 +52,12 @@ export function useQuorumState(initialK = 2, initialN = 2) {
   });
 
   const handleThresholdChange = (k: number, n: number) => {
-    setThresholdK(k);
-    setTotalN(n);
+    const clampedN = Math.max(MIN_QUORUM_VALUE, Math.min(MAX_QUORUM_VALUE, Math.floor(n)));
+    const clampedK = Math.max(MIN_QUORUM_VALUE, Math.min(clampedN, Math.floor(k)));
+    setThresholdK(clampedK);
+    setTotalN(clampedN);
     setCustodians((prev) => {
-      return Array.from({ length: n }, (_, i) => {
+      return Array.from({ length: clampedN }, (_, i) => {
         const existing = prev.find((p) => p.custodianId === i + 1);
         if (existing) return existing;
         return {
@@ -59,6 +96,19 @@ export function useQuorumState(initialK = 2, initialN = 2) {
     );
   };
 
+  const handleUnlockCustodian = (custodianId: number) => {
+    setCustodians((prev) =>
+      prev.map((c) =>
+        c.custodianId === custodianId
+          ? {
+              ...c,
+              isVerified: false,
+            }
+          : c,
+      ),
+    );
+  };
+
   const handleCredentialSubmit = (data: {
     custodianId: number;
     passphrase?: string;
@@ -89,6 +139,35 @@ export function useQuorumState(initialK = 2, initialN = 2) {
   const verifiedCount = useMemo(() => {
     return custodians.filter((c) => c.isVerified).length;
   }, [custodians]);
+
+  const encryptReadinessIssues = useMemo(() => {
+    const issues: string[] = [];
+    if (
+      thresholdK < MIN_QUORUM_VALUE ||
+      totalN < thresholdK ||
+      totalN > MAX_QUORUM_VALUE ||
+      custodians.length !== totalN
+    ) {
+      issues.push(
+        `Quorum configuration must satisfy ${MIN_QUORUM_VALUE} <= k <= n <= ${MAX_QUORUM_VALUE}`,
+      );
+    }
+    for (const custodian of custodians) {
+      const issue = getCustodianEncryptIssue(custodian);
+      if (issue) {
+        issues.push(issue);
+      }
+    }
+    return issues;
+  }, [custodians, thresholdK, totalN]);
+
+  const configuredCount = useMemo(() => {
+    return custodians.filter((c) => getCustodianEncryptIssue(c) === null).length;
+  }, [custodians]);
+
+  const isEncryptReady = useMemo(() => {
+    return custodians.length === totalN && encryptReadinessIssues.length === 0;
+  }, [custodians.length, totalN, encryptReadinessIssues.length]);
 
   const isQuorumMet = useMemo(() => {
     return verifiedCount >= thresholdK;
@@ -136,10 +215,14 @@ export function useQuorumState(initialK = 2, initialN = 2) {
     cipher,
     custodians,
     verifiedCount,
+    configuredCount,
+    encryptReadinessIssues,
+    isEncryptReady,
     isQuorumMet,
     setCipher,
     handleThresholdChange,
     handleUpdateSetup,
+    handleUnlockCustodian,
     handleCredentialSubmit,
     resetVerification,
     setFromHeaderCustodians,

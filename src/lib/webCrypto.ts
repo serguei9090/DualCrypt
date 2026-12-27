@@ -189,11 +189,61 @@ export function reconstructSecretJs(shares: Array<{ id: number; data: number[] }
   return secret;
 }
 
+/// Validate encryption request parameters before sealing container
+export function validateWebEncryptRequest(request: StartEncryptRequest): void {
+  if (
+    !Number.isInteger(request.threshold_k) ||
+    !Number.isInteger(request.total_n) ||
+    request.threshold_k < 2 ||
+    request.total_n < request.threshold_k ||
+    request.total_n > 16
+  ) {
+    throw new Error(
+      `Invalid quorum policy (${request.threshold_k}-of-${request.total_n}): threshold must satisfy 2 <= k <= n <= 16.`,
+    );
+  }
+
+  if (request.custodians.length !== request.total_n) {
+    throw new Error(
+      `Quorum custodian count mismatch: expected ${request.total_n} custodians, received ${request.custodians.length}.`,
+    );
+  }
+
+  for (const cust of request.custodians) {
+    const label = cust.label?.trim() || `Custodian ${cust.custodian_id}`;
+    const authType = cust.auth_type.toLowerCase();
+    if (authType === "passphrase") {
+      if (!cust.passphrase || cust.passphrase.trim().length === 0) {
+        throw new Error(
+          `${label} (Custodian #${cust.custodian_id}) requires a non-empty passphrase.`,
+        );
+      }
+    } else if (
+      (authType === "pqc" || authType === "postquantum") &&
+      cust.public_key_base64 !== undefined &&
+      cust.public_key_base64.trim().length === 0
+    ) {
+      throw new Error(
+        `${label} (Custodian #${cust.custodian_id}) has an empty Post-Quantum public key.`,
+      );
+    }
+  }
+
+  if (
+    request.author_signing_key_base64 !== undefined &&
+    request.author_signing_key_base64.trim().length === 0
+  ) {
+    throw new Error("Author signing key cannot be empty when author signature is enabled.");
+  }
+}
+
 /// Fallback / WebAssembly Browser Encryption
 export async function executeWebEncryption(
   request: StartEncryptRequest,
   onProgress: (payload: ProgressPayload) => void,
 ): Promise<EncryptResponse> {
+  validateWebEncryptRequest(request);
+
   const payloadBytes =
     request.file_bytes || new TextEncoder().encode("DualCrypt Zero-Knowledge Web Payload");
   const totalBytes = payloadBytes.length;
@@ -318,44 +368,47 @@ export async function executeWebEncryption(
         shareEncrypted: true,
       });
     } else if (cust.auth_type === "passphrase") {
+      if (!cust.passphrase || cust.passphrase.trim().length === 0) {
+        const label = cust.label?.trim() || `Custodian ${cust.custodian_id}`;
+        throw new Error(
+          `${label} (Custodian #${cust.custodian_id}) requires a non-empty passphrase.`,
+        );
+      }
+
       const salt = new Uint8Array(32);
       crypto.getRandomValues(salt);
-      let encryptedShareBytes: number[] = [];
-
-      if (cust.passphrase) {
-        const pwBytes = new TextEncoder().encode(cust.passphrase);
-        const baseKey = await crypto.subtle.importKey(
-          "raw",
-          pwBytes as unknown as BufferSource,
-          "PBKDF2",
-          false,
-          ["deriveKey"],
-        );
-        const derivedKey = await crypto.subtle.deriveKey(
-          {
-            name: "PBKDF2",
-            salt: salt as unknown as BufferSource,
-            iterations: 10000,
-            hash: "SHA-256",
-          },
-          baseKey,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["encrypt"],
-        );
-        const shareJsonBytes = new TextEncoder().encode(JSON.stringify(share));
-        const nonce = new Uint8Array(12);
-        crypto.getRandomValues(nonce);
-        const encBuffer = await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv: nonce as unknown as BufferSource },
-          derivedKey,
-          shareJsonBytes as unknown as BufferSource,
-        );
-        const combined = new Uint8Array(12 + encBuffer.byteLength);
-        combined.set(nonce, 0);
-        combined.set(new Uint8Array(encBuffer), 12);
-        encryptedShareBytes = Array.from(combined);
-      }
+      const pwBytes = new TextEncoder().encode(cust.passphrase);
+      const baseKey = await crypto.subtle.importKey(
+        "raw",
+        pwBytes as unknown as BufferSource,
+        "PBKDF2",
+        false,
+        ["deriveKey"],
+      );
+      const derivedKey = await crypto.subtle.deriveKey(
+        {
+          name: "PBKDF2",
+          salt: salt as unknown as BufferSource,
+          iterations: 10000,
+          hash: "SHA-256",
+        },
+        baseKey,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt"],
+      );
+      const shareJsonBytes = new TextEncoder().encode(JSON.stringify(share));
+      const nonce = new Uint8Array(12);
+      crypto.getRandomValues(nonce);
+      const encBuffer = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: nonce as unknown as BufferSource },
+        derivedKey,
+        shareJsonBytes as unknown as BufferSource,
+      );
+      const combined = new Uint8Array(12 + encBuffer.byteLength);
+      combined.set(nonce, 0);
+      combined.set(new Uint8Array(encBuffer), 12);
+      const encryptedShareBytes = Array.from(combined);
 
       descriptors.push({
         id: cust.custodian_id,

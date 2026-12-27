@@ -49,12 +49,92 @@ pub struct EncryptResponse {
     pub author_signature_block: Option<denc_core::container::DencSignatureBlock>,
 }
 
+pub fn validate_encrypt_request(
+    request: &StartEncryptRequest,
+) -> Result<Vec<CustodianInput>, String> {
+    if request.threshold_k < 2 || request.total_n < request.threshold_k || request.total_n > 16 {
+        return Err(format!(
+            "Invalid quorum policy ({}-of-{}): threshold must satisfy 2 <= k <= n <= 16.",
+            request.threshold_k, request.total_n
+        ));
+    }
+
+    if request.custodians.len() != request.total_n as usize {
+        return Err(format!(
+            "Quorum custodian count mismatch: expected {} custodians, received {}.",
+            request.total_n,
+            request.custodians.len()
+        ));
+    }
+
+    if let Some(ref signing_key) = request.author_signing_key_base64 {
+        if signing_key.trim().is_empty() {
+            return Err(
+                "Author signing key cannot be empty when author signature is enabled.".to_string(),
+            );
+        }
+    }
+
+    let mut custodians = Vec::with_capacity(request.custodians.len());
+    for c in &request.custodians {
+        let display_label = if c.label.trim().is_empty() {
+            format!("Custodian {}", c.custodian_id)
+        } else {
+            c.label.trim().to_string()
+        };
+
+        let auth_type = match c.auth_type.to_lowercase().as_str() {
+            "keyfile" => AuthType::KeyFile,
+            "otp" => AuthType::OtpChallenge,
+            "postquantum" | "pqc" => AuthType::PostQuantum,
+            _ => AuthType::Passphrase,
+        };
+
+        if matches!(auth_type, AuthType::Passphrase) {
+            let has_passphrase = c
+                .passphrase
+                .as_deref()
+                .map(|p| !p.trim().is_empty())
+                .unwrap_or(false);
+            if !has_passphrase {
+                return Err(format!(
+                    "{} (Custodian #{}) requires a non-empty passphrase.",
+                    display_label, c.custodian_id
+                ));
+            }
+        }
+
+        if matches!(auth_type, AuthType::PostQuantum) {
+            if let Some(ref pk) = c.public_key_base64 {
+                if pk.trim().is_empty() {
+                    return Err(format!(
+                        "{} (Custodian #{}) has an empty Post-Quantum public key.",
+                        display_label, c.custodian_id
+                    ));
+                }
+            }
+        }
+
+        custodians.push(CustodianInput {
+            custodian_id: c.custodian_id,
+            label: c.label.clone(),
+            auth_type,
+            passphrase: c.passphrase.clone(),
+            public_key_base64: c.public_key_base64.clone(),
+        });
+    }
+
+    Ok(custodians)
+}
+
 #[tauri::command]
 pub async fn start_encryption(
     request: StartEncryptRequest,
     on_progress: Channel<ProgressPayload>,
     state: tauri::State<'_, AppState>,
 ) -> Result<EncryptResponse, String> {
+    let custodians = validate_encrypt_request(&request)?;
+
     let job_id = uuid::Uuid::new_v4().to_string();
     let cancel_token = tokio_util::sync::CancellationToken::new();
     state.register_job(&job_id, cancel_token.clone()).await;
@@ -63,23 +143,6 @@ pub async fn start_encryption(
         "xchacha20-poly1305" => CipherSuite::XChaCha20Poly1305,
         _ => CipherSuite::Aes256Gcm,
     };
-
-    let mut custodians = Vec::new();
-    for c in request.custodians {
-        let auth_type = match c.auth_type.to_lowercase().as_str() {
-            "keyfile" => AuthType::KeyFile,
-            "otp" => AuthType::OtpChallenge,
-            "postquantum" | "pqc" => AuthType::PostQuantum,
-            _ => AuthType::Passphrase,
-        };
-        custodians.push(CustodianInput {
-            custodian_id: c.custodian_id,
-            label: c.label,
-            auth_type,
-            passphrase: c.passphrase,
-            public_key_base64: c.public_key_base64,
-        });
-    }
 
     let params = EncryptionParams {
         cipher,
@@ -161,4 +224,79 @@ pub async fn start_encryption(
         exported_shares: result.exported_shares,
         author_signature_block: result.author_signature_block,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_base_request() -> StartEncryptRequest {
+        StartEncryptRequest {
+            input_path: "/tmp/in.pdf".to_string(),
+            output_path: "/tmp/in.pdf.denc".to_string(),
+            cipher: "aes-256-gcm".to_string(),
+            threshold_k: 2,
+            total_n: 2,
+            custodians: vec![
+                EncryptCustodianPayload {
+                    custodian_id: 1,
+                    label: "Custodian 1".to_string(),
+                    auth_type: "passphrase".to_string(),
+                    passphrase: Some("correct-horse-battery-staple".to_string()),
+                    public_key_base64: None,
+                },
+                EncryptCustodianPayload {
+                    custodian_id: 2,
+                    label: "Custodian 2".to_string(),
+                    auth_type: "keyfile".to_string(),
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: None,
+        }
+    }
+
+    #[test]
+    fn accepts_valid_encrypt_request() {
+        let req = make_base_request();
+        let res = validate_encrypt_request(&req);
+        assert!(res.is_ok());
+        assert_eq!(res.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rejects_empty_passphrase() {
+        let mut req = make_base_request();
+        req.custodians[0].passphrase = Some("   ".to_string());
+        let err = validate_encrypt_request(&req).unwrap_err();
+        assert!(err.contains("requires a non-empty passphrase"));
+    }
+
+    #[test]
+    fn rejects_missing_passphrase() {
+        let mut req = make_base_request();
+        req.custodians[0].passphrase = None;
+        let err = validate_encrypt_request(&req).unwrap_err();
+        assert!(err.contains("requires a non-empty passphrase"));
+    }
+
+    #[test]
+    fn rejects_empty_author_signing_key() {
+        let mut req = make_base_request();
+        req.author_signing_key_base64 = Some("".to_string());
+        let err = validate_encrypt_request(&req).unwrap_err();
+        assert!(err.contains("Author signing key cannot be empty"));
+    }
+
+    #[test]
+    fn rejects_invalid_quorum_bounds() {
+        let mut req = make_base_request();
+        req.threshold_k = 4;
+        req.total_n = 3;
+        let err = validate_encrypt_request(&req).unwrap_err();
+        assert!(err.contains("2 <= k <= n <= 16"));
+    }
 }

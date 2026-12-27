@@ -10,7 +10,7 @@ import {
   Unlock,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AirGapDesktopModal } from "./components/airgap/AirGapDesktopModal";
 import { EnrollmentQrModal } from "./components/airgap/EnrollmentQrModal";
 import {
@@ -126,6 +126,17 @@ export const App: React.FC = () => {
   // Quorum State
   const quorum = useQuorumState(2, 2);
 
+  // Pre-flight readiness validation for Encrypt mode
+  const encryptPreflightIssues = useMemo(() => {
+    const issues = [...quorum.encryptReadinessIssues];
+    if (enableAuthorSignature && !authorSigningKeyBase64.trim()) {
+      issues.push("ML-DSA-65 signing key is required when author signature is enabled");
+    }
+    return issues;
+  }, [quorum.encryptReadinessIssues, enableAuthorSignature, authorSigningKeyBase64]);
+
+  const canStartEncryption = Boolean(filePath && fileName) && encryptPreflightIssues.length === 0;
+
   // Job Streaming
   const job = useCryptoJob();
 
@@ -189,7 +200,7 @@ export const App: React.FC = () => {
 
   // Execute Encryption
   const handleStartEncryption = async () => {
-    if (!filePath || !fileName) return;
+    if (!filePath || !fileName || !canStartEncryption) return;
 
     let outputPath = `${filePath}.denc`;
     if (isTauriEnvironment()) {
@@ -579,8 +590,9 @@ export const App: React.FC = () => {
                     <ThresholdMeter
                       requiredK={quorum.thresholdK}
                       totalN={quorum.totalN}
-                      providedCount={quorum.verifiedCount}
-                      isUnlocked={quorum.isQuorumMet}
+                      providedCount={quorum.configuredCount}
+                      isUnlocked={quorum.isEncryptReady}
+                      mode="encrypt_setup"
                     />
 
                     <div className="space-y-2">
@@ -598,6 +610,7 @@ export const App: React.FC = () => {
                         mode="encrypt_setup"
                         onCredentialSubmit={quorum.handleCredentialSubmit}
                         onUpdateSetup={quorum.handleUpdateSetup}
+                        onEditCustodian={quorum.handleUnlockCustodian}
                       />
                     </div>
 
@@ -802,11 +815,48 @@ export const App: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="pt-2">
+                    <div className="pt-2 space-y-3">
+                      {encryptPreflightIssues.length > 0 && (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="rounded-xl bg-amber-950/20 border border-amber-500/35 px-4 py-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5 text-xs text-amber-300">
+                              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                              <span className="font-medium">Pre-flight readiness:</span>
+                              {encryptPreflightIssues.length === 1 && (
+                                <span className="text-amber-200/90">
+                                  {encryptPreflightIssues[0]}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] font-mono text-amber-400/80 shrink-0">
+                              {encryptPreflightIssues.length}{" "}
+                              {encryptPreflightIssues.length === 1 ? "item" : "items"} remaining
+                            </span>
+                          </div>
+                          {encryptPreflightIssues.length > 1 && (
+                            <ul className="pl-6 list-disc space-y-1 text-xs text-amber-200/90">
+                              {encryptPreflightIssues.map((issue) => (
+                                <li key={issue}>{issue}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
                       <button
                         type="button"
+                        disabled={!canStartEncryption}
                         onClick={handleStartEncryption}
-                        className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                        className={cn(
+                          "w-full inline-flex items-center justify-center gap-2.5 rounded-2xl py-4 text-sm font-bold transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none",
+                          canStartEncryption
+                            ? "bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] cursor-pointer"
+                            : "bg-slate-800/70 border border-slate-700/60 text-slate-500 cursor-not-allowed",
+                        )}
                       >
                         <Lock className="h-4 w-4" />
                         <span>Start Zero-Trust Dual-Control Encryption</span>

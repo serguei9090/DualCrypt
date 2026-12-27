@@ -35,6 +35,7 @@ interface CustodianGridProps {
       timelockNotBeforeUtc?: number;
     },
   ) => void;
+  onEditCustodian?: (custodianId: number) => void;
   onAirGapClick?: (custodianId: number) => void;
 }
 
@@ -43,6 +44,7 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
   mode,
   onCredentialSubmit,
   onUpdateSetup,
+  onEditCustodian,
   onAirGapClick,
 }) => {
   return (
@@ -55,9 +57,16 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
           authType={c.authType}
           isVerified={c.isVerified}
           mode={mode}
+          initialPassphrase={c.passphrase}
+          initialPublicKeyBase64={c.publicKeyBase64}
           timelockNotBeforeUtc={c.timelockNotBeforeUtc}
           onCredentialSubmit={onCredentialSubmit}
           onUpdateSetup={(data) => onUpdateSetup?.(c.custodianId, data)}
+          onEdit={
+            mode === "encrypt_setup" && onEditCustodian
+              ? () => onEditCustodian(c.custodianId)
+              : undefined
+          }
           onAirGapClick={onAirGapClick}
         />
       ))}
