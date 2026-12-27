@@ -1,5 +1,5 @@
 import jsQR from "jsqr";
-import { AlertCircle, Camera, CheckCircle2, RefreshCw } from "lucide-react";
+import { AlertCircle, Camera, CheckCircle2, Clipboard, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AirGapFrameCollector,
@@ -10,12 +10,16 @@ interface QrCameraScannerProps<T> {
   onCompleted: (payload: T) => void;
   targetDescription?: string;
   className?: string;
+  onManualInput?: () => void;
+  manualInputLabel?: string;
 }
 
 export function QrCameraScanner<T>({
   onCompleted,
   targetDescription = "Point camera at desktop screen QR stream",
   className = "",
+  onManualInput,
+  manualInputLabel = "Paste Payload Manually",
 }: QrCameraScannerProps<T>) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -190,9 +194,14 @@ export function QrCameraScanner<T>({
           </div>
         ) : (
           <>
-            <video ref={videoRef} className="w-full h-full object-cover" muted playsInline autoPlay>
-              <track kind="captions" />
-            </video>
+            <video
+              ref={videoRef}
+              aria-label="Live camera preview for scanning QR codes"
+              className="w-full h-full object-cover"
+              muted
+              playsInline
+              autoPlay
+            />
             <canvas ref={canvasRef} className="hidden" />
 
             {/* Target Alignment Reticle */}
@@ -231,15 +240,28 @@ export function QrCameraScanner<T>({
           />
         </div>
 
-        {collectorProgress.completed ? (
-          <div className="inline-flex items-center gap-1.5 text-emerald-400 text-xs font-mono font-semibold">
-            <CheckCircle2 className="w-4 h-4" /> Stream Captured & Verified (100%)
-          </div>
-        ) : collectorProgress.receivedCount > 0 ? (
-          <div className="inline-flex items-center gap-1.5 text-cyan-300 text-xs font-mono animate-pulse">
-            <RefreshCw className="w-3 h-3 animate-spin" /> Capturing Rotating Frames...
-          </div>
-        ) : null}
+        <div aria-live="polite" aria-atomic="true">
+          {collectorProgress.completed ? (
+            <div className="inline-flex items-center gap-1.5 text-emerald-400 text-xs font-mono font-semibold">
+              <CheckCircle2 className="w-4 h-4" /> Stream Captured & Verified (100%)
+            </div>
+          ) : collectorProgress.receivedCount > 0 ? (
+            <div className="inline-flex items-center gap-1.5 text-cyan-300 text-xs font-mono animate-pulse">
+              <RefreshCw className="w-3 h-3 animate-spin" /> Capturing Rotating Frames...
+            </div>
+          ) : null}
+        </div>
+
+        {onManualInput && (
+          <button
+            type="button"
+            onClick={onManualInput}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+          >
+            <Clipboard className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            <span>{manualInputLabel}</span>
+          </button>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,23 @@
-import { Pause, Play, Sliders } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pause, Play, Sliders } from "lucide-react";
 import QRCode from "qrcode";
 import type React from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const MIN_FPS = 1;
+const MAX_FPS = 3;
+const DEFAULT_FPS = 2;
+
+function clampFps(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FPS;
+  return Math.min(MAX_FPS, Math.max(MIN_FPS, Math.round(value)));
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 interface AnimatedQrStreamProps {
   frames: string[];
@@ -12,17 +28,38 @@ interface AnimatedQrStreamProps {
 
 export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
   frames,
-  initialFps = 8,
+  initialFps = DEFAULT_FPS,
   size = 280,
   className = "",
 }) => {
   const [currentFrameIndex, setCurrentFrameIndex] = useState(0);
-  const [fps, setFps] = useState(initialFps);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [fps, setFps] = useState(() => clampFps(initialFps));
+  const [isPlaying, setIsPlaying] = useState(() => !prefersReducedMotion());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const safeFrameIndex = frames.length > 0 ? currentFrameIndex % frames.length : 0;
+  const displayFrameNumber = frames.length > 0 ? safeFrameIndex + 1 : 0;
+
   useEffect(() => {
-    if (!isPlaying || frames.length === 0) return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const handleChange = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        setIsPlaying(false);
+      }
+    };
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (frames.length === 0 || currentFrameIndex >= frames.length) {
+      setCurrentFrameIndex(0);
+    }
+  }, [frames.length, currentFrameIndex]);
+
+  useEffect(() => {
+    if (!isPlaying || frames.length <= 1) return;
 
     const interval = setInterval(() => {
       setCurrentFrameIndex((prev) => (prev + 1) % frames.length);
@@ -34,7 +71,7 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
   useEffect(() => {
     if (!canvasRef.current || frames.length === 0) return;
 
-    const textToRender = frames[currentFrameIndex] || "";
+    const textToRender = frames[safeFrameIndex] || "";
     QRCode.toCanvas(canvasRef.current, textToRender, {
       width: size,
       margin: 1,
@@ -44,20 +81,71 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
       },
       errorCorrectionLevel: "M",
     }).catch((err) => console.error("QR render error:", err));
-  }, [currentFrameIndex, frames, size]);
+  }, [safeFrameIndex, frames, size]);
+
+  const stepPrevious = useCallback(() => {
+    if (frames.length <= 1) return;
+    setIsPlaying(false);
+    setCurrentFrameIndex((prev) => (prev - 1 + frames.length) % frames.length);
+  }, [frames.length]);
+
+  const stepNext = useCallback(() => {
+    if (frames.length <= 1) return;
+    setIsPlaying(false);
+    setCurrentFrameIndex((prev) => (prev + 1) % frames.length);
+  }, [frames.length]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.tagName === "INPUT") {
+      return;
+    }
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      stepPrevious();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      stepNext();
+    }
+  };
+
+  const fpsLabel = `${fps} ${fps === 1 ? "frame" : "frames"} per second`;
+  const canvasAriaLabel = `QR code frame ${displayFrameNumber} of ${frames.length}, ${
+    isPlaying ? `playing at ${fpsLabel}` : "paused"
+  }`;
+  const liveStatusText = isPlaying
+    ? `Playing QR stream at ${fpsLabel}, ${frames.length} frames total.`
+    : `Paused on QR code frame ${displayFrameNumber} of ${frames.length}.`;
 
   return (
-    <div className={`flex flex-col items-center gap-3 ${className}`}>
+    <section
+      aria-label="Animated QR code stream"
+      onKeyDown={handleKeyDown}
+      className={`flex flex-col items-center gap-3 ${className}`}
+    >
       <div className="relative p-2.5 bg-white rounded-2xl border-2 border-cyan-500/30 shadow-[0_0_25px_rgba(6,182,212,0.15)] flex items-center justify-center">
-        <canvas ref={canvasRef} width={size} height={size} className="rounded-xl block" />
+        <canvas
+          ref={canvasRef}
+          width={size}
+          height={size}
+          role="img"
+          aria-label={canvasAriaLabel}
+          className="rounded-xl block"
+        />
       </div>
 
       <div className="w-full max-w-[280px] space-y-2">
         <div className="flex items-center justify-between text-xs font-mono">
           <span className="text-slate-400">
-            Frame {currentFrameIndex + 1} of {frames.length}
+            Frame {displayFrameNumber} of {frames.length}
           </span>
-          <span className="text-cyan-400 font-semibold">{fps} FPS</span>
+          <span className="text-cyan-400 font-semibold">
+            {isPlaying ? `${fps} FPS` : `Paused · ${fps} FPS`}
+          </span>
+        </div>
+
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {liveStatusText}
         </div>
 
         <div className="flex gap-1 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
@@ -66,7 +154,7 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
               // biome-ignore lint/suspicious/noArrayIndexKey: Fixed index
               key={idx}
               className={`flex-1 transition-colors ${
-                idx === currentFrameIndex
+                idx === safeFrameIndex
                   ? "bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.8)]"
                   : "bg-slate-700/60"
               }`}
@@ -74,37 +162,65 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center justify-between pt-1">
-          <button
-            type="button"
-            onClick={() => setIsPlaying(!isPlaying)}
-            className="flex items-center gap-1 text-[11px] font-mono text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none transition-all"
-          >
-            {isPlaying ? (
-              <>
-                <Pause className="w-3 h-3 text-amber-400" /> Pause
-              </>
-            ) : (
-              <>
-                <Play className="w-3 h-3 text-emerald-400" /> Play
-              </>
-            )}
-          </button>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={stepPrevious}
+              disabled={frames.length <= 1}
+              aria-label="Previous frame"
+              title="Previous frame (Left Arrow)"
+              className="flex items-center justify-center text-slate-300 hover:text-white p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none transition-all"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPlaying((prev) => !prev)}
+              aria-pressed={!isPlaying}
+              className="flex items-center gap-1 text-[11px] font-mono text-slate-300 hover:text-white px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none transition-all"
+            >
+              {isPlaying ? (
+                <>
+                  <Pause className="w-3 h-3 text-amber-400" /> Pause
+                </>
+              ) : (
+                <>
+                  <Play className="w-3 h-3 text-emerald-400" /> Play
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={stepNext}
+              disabled={frames.length <= 1}
+              aria-label="Next frame"
+              title="Next frame (Right Arrow)"
+              className="flex items-center justify-center text-slate-300 hover:text-white p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none transition-all"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           <div className="flex items-center gap-1.5">
-            <Sliders className="w-3 h-3 text-slate-500" />
+            <Sliders className="w-3 h-3 text-slate-500" aria-hidden="true" />
             <input
               type="range"
-              min="3"
-              max="12"
+              min={MIN_FPS}
+              max={MAX_FPS}
               step="1"
               value={fps}
-              onChange={(e) => setFps(parseInt(e.target.value, 10))}
-              className="w-20 accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+              aria-label="QR stream frame rate"
+              aria-valuetext={fpsLabel}
+              onChange={(e) => setFps(clampFps(Number.parseInt(e.target.value, 10)))}
+              className="w-16 accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+              title="Adjust optical transmission frame rate (1 to 3 FPS)"
             />
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 };

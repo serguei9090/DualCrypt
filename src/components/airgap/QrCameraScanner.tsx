@@ -188,23 +188,18 @@ export function QrCameraScanner<T>({
                 <RefreshCw className={`w-3.5 h-3.5 ${isRetrying ? "animate-spin" : ""}`} />
                 <span>{isRetrying ? "Connecting..." : "Retry Camera"}</span>
               </button>
-              {onManualInput && (
-                <button
-                  type="button"
-                  onClick={onManualInput}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:outline-none"
-                >
-                  <Clipboard className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Paste Response Data Manually</span>
-                </button>
-              )}
             </div>
           </div>
         ) : (
           <>
-            <video ref={videoRef} className="w-full h-full object-cover" muted playsInline autoPlay>
-              <track kind="captions" />
-            </video>
+            <video
+              ref={videoRef}
+              aria-label="Live camera preview for scanning QR codes"
+              className="w-full h-full object-cover"
+              muted
+              playsInline
+              autoPlay
+            />
             <canvas ref={canvasRef} className="hidden" />
 
             {/* Target Alignment Reticle */}
@@ -228,7 +223,7 @@ export function QrCameraScanner<T>({
       <div className="w-full max-w-[320px] space-y-2 text-center">
         <div className="flex items-center justify-between text-xs font-mono">
           <span className="text-slate-400 flex items-center gap-1.5">
-            <Camera className="w-3.5 h-3.5 text-cyan-400" />
+            <Camera className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
             {targetDescription}
           </span>
           {collectorProgress.totalCount > 0 && (
@@ -246,15 +241,28 @@ export function QrCameraScanner<T>({
           />
         </div>
 
-        {collectorProgress.completed ? (
-          <div className="inline-flex items-center gap-1.5 text-emerald-400 text-xs font-mono font-semibold">
-            <CheckCircle2 className="w-4 h-4" /> Stream Captured & Verified (100%)
-          </div>
-        ) : collectorProgress.receivedCount > 0 ? (
-          <div className="inline-flex items-center gap-1.5 text-cyan-300 text-xs font-mono animate-pulse">
-            <RefreshCw className="w-3 h-3 animate-spin" /> Capturing Rotating Frames...
-          </div>
-        ) : null}
+        <div aria-live="polite" aria-atomic="true">
+          {collectorProgress.completed ? (
+            <div className="inline-flex items-center gap-1.5 text-emerald-400 text-xs font-mono font-semibold">
+              <CheckCircle2 className="w-4 h-4" /> Stream Captured & Verified (100%)
+            </div>
+          ) : collectorProgress.receivedCount > 0 ? (
+            <div className="inline-flex items-center gap-1.5 text-cyan-300 text-xs font-mono animate-pulse">
+              <RefreshCw className="w-3 h-3 animate-spin" /> Capturing Rotating Frames...
+            </div>
+          ) : null}
+        </div>
+
+        {onManualInput && (
+          <button
+            type="button"
+            onClick={onManualInput}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+          >
+            <Clipboard className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            <span>Paste Response Data Manually</span>
+          </button>
+        )}
       </div>
     </div>
   );
