@@ -8,11 +8,11 @@ import {
   Shield,
   Trash2,
   Unlock,
-  X,
 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { deleteEncryptedVaultKey, type VaultKeyItem } from "../lib/vaultStorage";
+import { AccessibleDialog } from "./AccessibleDialog";
 
 interface VaultViewProps {
   keys: VaultKeyItem[];
@@ -278,34 +278,33 @@ export const VaultView: React.FC<VaultViewProps> = ({
       </div>
 
       {/* Key Detail Sheet / Modal */}
-      {selectedKey && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div
-            className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl relative ${
-              theme === "dark"
-                ? "bg-slate-950 border-slate-800 text-white"
-                : "bg-white border-slate-200 text-slate-900"
-            }`}
-          >
-            <div className="flex items-start justify-between border-b pb-3 border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
-                  <Shield className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-xs font-bold font-mono">Key Enclave Details</div>
-                  <div className="text-[10px] text-slate-500">Offline Hardware Enclave</div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedKey(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
+      <AccessibleDialog
+        open={Boolean(selectedKey)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedKey(null);
+        }}
+        title="Key Enclave Details"
+        description="Offline Hardware Enclave"
+        headerIcon={
+          <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 shrink-0">
+            <Shield className="w-4 h-4" />
+          </div>
+        }
+        contentClassName={`max-w-sm space-y-4 p-5 ${
+          theme === "dark"
+            ? "bg-slate-950 border-slate-800 text-white"
+            : "bg-white border-slate-200 text-slate-900"
+        }`}
+        headerClassName={`items-start ${theme === "dark" ? "border-slate-800" : "border-slate-200"}`}
+        descriptionClassName="text-[10px] text-slate-500"
+        closeButtonClassName={
+          theme === "dark"
+            ? "text-slate-400 hover:text-white"
+            : "text-slate-500 hover:text-slate-900"
+        }
+      >
+        {selectedKey && (
+          <>
             <div className="space-y-2.5 text-xs">
               <div>
                 <div className="text-[10px] font-mono text-slate-500 uppercase">
@@ -365,9 +364,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 Delete Key from Enclave
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AccessibleDialog>
     </div>
   );
 };

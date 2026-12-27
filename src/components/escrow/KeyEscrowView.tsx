@@ -15,7 +15,6 @@ import {
   ShieldCheck,
   Sparkles,
   Upload,
-  X,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
@@ -31,6 +30,7 @@ import {
   sendCustodianKeyEmail,
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
+import { AccessibleDialog } from "../dialogs/AccessibleDialog";
 
 export const KeyEscrowView: React.FC = () => {
   // 1. Keypair Generator State
@@ -690,124 +690,116 @@ export const KeyEscrowView: React.FC = () => {
       </div>
 
       {/* Direct Email Modal for Public Key */}
-      {emailModalOpen && generatedKeypair && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <Mail className="h-5 w-5 text-teal-400" />
-                <h4 className="text-sm font-bold text-slate-100">Email Public Key: {label}</h4>
-              </div>
+      <AccessibleDialog
+        open={Boolean(emailModalOpen && generatedKeypair)}
+        onOpenChange={(open) => {
+          if (!open) setEmailModalOpen(false);
+        }}
+        title={`Email Public Key: ${label}`}
+        srDescription="Send the shareable post-quantum public key directly via email."
+        headerIcon={<Mail className="h-5 w-5 text-teal-400 shrink-0" />}
+        overlayClassName="bg-black/70 backdrop-blur-sm"
+        contentClassName="max-w-md border-slate-700 bg-slate-900 space-y-4"
+        titleClassName="text-sm font-bold text-slate-100"
+        closeButtonClassName="text-slate-400 hover:text-slate-200"
+      >
+        {generatedKeypair &&
+          (emailSuccessMsg ? (
+            <div className="space-y-4 text-center py-4">
+              <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
+              <p className="text-xs text-emerald-300 font-mono">{emailSuccessMsg}</p>
               <button
                 type="button"
                 onClick={() => setEmailModalOpen(false)}
-                className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="rounded-xl bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-bold text-slate-200 cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                Close
               </button>
             </div>
+          ) : (
+            <form onSubmit={handleSendEmail} className="space-y-3.5">
+              {!smtpConfig && (
+                <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-semibold text-rose-300">
+                      SMTP Email Server Not Configured
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      The outbound SMTP email server has not been configured yet. Please configure
+                      your email host, port, and credentials in the Settings tab before sending
+                      keys.
+                    </p>
+                  </div>
+                </div>
+              )}
 
-            {emailSuccessMsg ? (
-              <div className="space-y-4 text-center py-4">
-                <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
-                <p className="text-xs text-emerald-300 font-mono">{emailSuccessMsg}</p>
+              {emailError && (
+                <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-950/40 text-xs text-rose-300 font-mono">
+                  {emailError}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="email-recipient-input"
+                  className="text-xs font-semibold text-slate-300"
+                >
+                  Recipient / Admin Email Address
+                </label>
+                <input
+                  id="email-recipient-input"
+                  type="email"
+                  required
+                  value={recipientEmail}
+                  onChange={(e) => setRecipientEmail(e.target.value)}
+                  placeholder="security@company.com"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="email-note-input" className="text-xs font-semibold text-slate-300">
+                  Instructions / Message (Optional)
+                </label>
+                <textarea
+                  id="email-note-input"
+                  rows={2}
+                  value={customNote}
+                  onChange={(e) => setCustomNote(e.target.value)}
+                  placeholder="e.g. Please use this public key when encrypting confidential archives for my slot."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
+                />
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1 font-mono">
+                <div>
+                  Attachment:{" "}
+                  <span className="text-teal-400">{label.replace(/\s+/g, "_")}.pqc.pub</span>
+                </div>
+                <div>Security: Shareable Public Key (Safe for email transmission)</div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setEmailModalOpen(false)}
-                  className="rounded-xl bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-bold text-slate-200 cursor-pointer"
+                  className="flex-1 rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700 cursor-pointer"
                 >
-                  Close
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSendingEmail || !smtpConfig}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 py-2.5 text-xs font-bold text-white transition-all disabled:opacity-40 cursor-pointer"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{isSendingEmail ? "Sending..." : "Send Public Key"}</span>
                 </button>
               </div>
-            ) : (
-              <form onSubmit={handleSendEmail} className="space-y-3.5">
-                {!smtpConfig && (
-                  <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 flex items-start gap-2.5">
-                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-semibold text-rose-300">
-                        SMTP Email Server Not Configured
-                      </div>
-                      <p className="text-[11px] text-slate-300 mt-0.5">
-                        The outbound SMTP email server has not been configured yet. Please configure
-                        your email host, port, and credentials in the Settings tab before sending
-                        keys.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {emailError && (
-                  <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-950/40 text-xs text-rose-300 font-mono">
-                    {emailError}
-                  </div>
-                )}
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="email-recipient-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Recipient / Admin Email Address
-                  </label>
-                  <input
-                    id="email-recipient-input"
-                    type="email"
-                    required
-                    value={recipientEmail}
-                    onChange={(e) => setRecipientEmail(e.target.value)}
-                    placeholder="security@company.com"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="email-note-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Instructions / Message (Optional)
-                  </label>
-                  <textarea
-                    id="email-note-input"
-                    rows={2}
-                    value={customNote}
-                    onChange={(e) => setCustomNote(e.target.value)}
-                    placeholder="e.g. Please use this public key when encrypting confidential archives for my slot."
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
-                  />
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1 font-mono">
-                  <div>
-                    Attachment:{" "}
-                    <span className="text-teal-400">{label.replace(/\s+/g, "_")}.pqc.pub</span>
-                  </div>
-                  <div>Security: Shareable Public Key (Safe for email transmission)</div>
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEmailModalOpen(false)}
-                    className="flex-1 rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSendingEmail || !smtpConfig}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 py-2.5 text-xs font-bold text-white transition-all disabled:opacity-40 cursor-pointer"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{isSendingEmail ? "Sending..." : "Send Public Key"}</span>
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
+            </form>
+          ))}
+      </AccessibleDialog>
 
       {/* 3. Theoretical & Security Guarantees */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">

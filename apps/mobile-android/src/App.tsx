@@ -12,10 +12,10 @@ import {
   Smartphone,
   Sparkles,
   Sun,
-  X,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import { AccessibleDialog } from "./components/AccessibleDialog";
 import { BiometricGate } from "./components/BiometricGate";
 import { DecryptScanner } from "./components/DecryptScanner";
 import { EnrollScanner } from "./components/EnrollScanner";
@@ -182,184 +182,177 @@ export const App: React.FC = () => {
         </header>
 
         {/* About & Air-Gap Security Modal */}
-        {showAirGapInfo && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-            <div
-              className={`w-full max-w-sm max-h-[90vh] flex flex-col rounded-2xl border p-5 shadow-2xl relative overflow-hidden ${
-                theme === "dark"
-                  ? "bg-slate-950 border-slate-800 text-white"
-                  : "bg-white border-slate-200 text-slate-900"
+        <AccessibleDialog
+          open={showAirGapInfo}
+          onOpenChange={(open) => {
+            if (!open) setShowAirGapInfo(false);
+          }}
+          title="DualCrypt Authenticator"
+          description="v0.5.5 • Air-Gapped Enclave"
+          headerIcon={
+            <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 shrink-0">
+              <Info className="w-4 h-4" />
+            </div>
+          }
+          contentClassName={`max-w-sm max-h-[90vh] flex flex-col overflow-hidden p-5 ${
+            theme === "dark"
+              ? "bg-slate-950 border-slate-800 text-white"
+              : "bg-white border-slate-200 text-slate-900"
+          }`}
+          headerClassName={theme === "dark" ? "border-slate-800" : "border-slate-200"}
+          closeButtonClassName={
+            theme === "dark"
+              ? "text-slate-400 hover:text-white"
+              : "text-slate-500 hover:text-slate-900"
+          }
+        >
+          {/* Tab Navigation */}
+          <div className="flex rounded-xl bg-slate-900/80 p-1 border border-slate-800 mt-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setModalTab("about")}
+              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                modalTab === "about"
+                  ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
+                  : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              {/* Modal Header */}
-              <div className="flex items-center justify-between border-b pb-3 border-slate-800 shrink-0">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400">
-                    <Info className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold font-mono">DualCrypt Authenticator</div>
-                    <div className="text-[10px] text-slate-400">v0.5.5 • Air-Gapped Enclave</div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAirGapInfo(false)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Tab Navigation */}
-              <div className="flex rounded-xl bg-slate-900/80 p-1 border border-slate-800 mt-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setModalTab("about")}
-                  className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                    modalTab === "about"
-                      ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  About & Support
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalTab("airgap")}
-                  className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                    modalTab === "airgap"
-                      ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  Air-Gap Specs
-                </button>
-              </div>
-
-              {/* Scrollable Tab Content */}
-              <div className="my-3 space-y-3 text-xs overflow-y-auto pr-1 flex-1">
-                {modalTab === "about" ? (
-                  <>
-                    {/* Thank you note */}
-                    <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30 space-y-1.5">
-                      <div className="font-bold text-cyan-400 flex items-center gap-1.5 text-xs">
-                        <Heart className="w-3.5 h-3.5 fill-cyan-400/20" />
-                        <span>Thank you for using DualCrypt!</span>
-                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                      </div>
-                      <p className="text-[11px] text-slate-300 leading-relaxed">
-                        We appreciate your trust in our threshold encryption architecture for
-                        zero-network multi-party authorization.
-                      </p>
-                    </div>
-
-                    {/* App Resume / Overview */}
-                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
-                      <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                        <Shield className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>About DualCrypt Enclave</span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        An air-gapped Android companion providing biometric hardware key custody,
-                        Shamir&apos;s Secret Sharing threshold participation, and NIST FIPS 203/204
-                        quantum-safe optical signers.
-                      </p>
-                    </div>
-
-                    {/* Feedback & Bug Reporting */}
-                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2">
-                      <div className="font-bold text-slate-200 text-xs">
-                        Feature Requests & Bug Reports
-                      </div>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        Have ideas or issues? Submit a pull request on GitHub or send an email to:
-                      </p>
-
-                      <div className="flex items-center gap-1.5 pt-1">
-                        <a
-                          href="mailto:serguei@aiopsforge.com?subject=DualCrypt%20Mobile%20Feedback"
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-[11px] transition-all cursor-pointer"
-                        >
-                          <Mail className="w-3 h-3" />
-                          <span>Email Serguei</span>
-                        </a>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText("serguei@aiopsforge.com");
-                            setCopiedEmail(true);
-                            setTimeout(() => setCopiedEmail(false), 2000);
-                          }}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all cursor-pointer"
-                          title="Copy email"
-                        >
-                          {copiedEmail ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-
-                      <a
-                        href="https://github.com/serguei9090/DualCrypt"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 font-semibold text-[11px] border border-slate-700 transition-all cursor-pointer"
-                      >
-                        <span>GitHub Issues & PRs</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
-                      <div className="font-bold text-emerald-400 flex items-center gap-1.5">
-                        <span>📡 Zero Network Permissions</span>
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        This mobile authenticator requires no Wi-Fi, Bluetooth, or cellular
-                        connection. No telemetry or network sockets exist.
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
-                      <div className="font-bold text-cyan-400 flex items-center gap-1.5">
-                        <span>📷 Optical Camera-to-Screen Handshake</span>
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        All cryptographic challenges and signed authorizations pass exclusively via
-                        high-speed animated QR code streams.
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
-                      <div className="font-bold text-purple-400 flex items-center gap-1.5">
-                        <span>🔐 Zero-Knowledge Encrypted Storage</span>
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        Keys are encrypted at rest with AES-256-GCM derived via PBKDF2 (100,000
-                        rounds) from your Master PIN.
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* Close Button */}
-              <button
-                type="button"
-                onClick={() => setShowAirGapInfo(false)}
-                className="w-full py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-xs cursor-pointer shadow-lg transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none shrink-0"
-              >
-                Close
-              </button>
-            </div>
+              About & Support
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab("airgap")}
+              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+                modalTab === "airgap"
+                  ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Air-Gap Specs
+            </button>
           </div>
-        )}
+
+          {/* Scrollable Tab Content */}
+          <div className="my-3 space-y-3 text-xs overflow-y-auto pr-1 flex-1">
+            {modalTab === "about" ? (
+              <>
+                {/* Thank you note */}
+                <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30 space-y-1.5">
+                  <div className="font-bold text-cyan-400 flex items-center gap-1.5 text-xs">
+                    <Heart className="w-3.5 h-3.5 fill-cyan-400/20" />
+                    <span>Thank you for using DualCrypt!</span>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    We appreciate your trust in our threshold encryption architecture for
+                    zero-network multi-party authorization.
+                  </p>
+                </div>
+
+                {/* App Resume / Overview */}
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+                  <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                    <Shield className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>About DualCrypt Enclave</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    An air-gapped Android companion providing biometric hardware key custody,
+                    Shamir&apos;s Secret Sharing threshold participation, and NIST FIPS 203/204
+                    quantum-safe optical signers.
+                  </p>
+                </div>
+
+                {/* Feedback & Bug Reporting */}
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2">
+                  <div className="font-bold text-slate-200 text-xs">
+                    Feature Requests & Bug Reports
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Have ideas or issues? Submit a pull request on GitHub or send an email to:
+                  </p>
+
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <a
+                      href="mailto:serguei@aiopsforge.com?subject=DualCrypt%20Mobile%20Feedback"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-[11px] transition-all cursor-pointer"
+                    >
+                      <Mail className="w-3 h-3" />
+                      <span>Email Serguei</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText("serguei@aiopsforge.com");
+                        setCopiedEmail(true);
+                        setTimeout(() => setCopiedEmail(false), 2000);
+                      }}
+                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all cursor-pointer"
+                      title="Copy email"
+                    >
+                      {copiedEmail ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+
+                  <a
+                    href="https://github.com/serguei9090/DualCrypt"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 font-semibold text-[11px] border border-slate-700 transition-all cursor-pointer"
+                  >
+                    <span>GitHub Issues & PRs</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
+                  <div className="font-bold text-emerald-400 flex items-center gap-1.5">
+                    <span>📡 Zero Network Permissions</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    This mobile authenticator requires no Wi-Fi, Bluetooth, or cellular connection.
+                    No telemetry or network sockets exist.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
+                  <div className="font-bold text-cyan-400 flex items-center gap-1.5">
+                    <span>📷 Optical Camera-to-Screen Handshake</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    All cryptographic challenges and signed authorizations pass exclusively via
+                    high-speed animated QR code streams.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
+                  <div className="font-bold text-purple-400 flex items-center gap-1.5">
+                    <span>🔐 Zero-Knowledge Encrypted Storage</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Keys are encrypted at rest with AES-256-GCM derived via PBKDF2 (100,000 rounds)
+                    from your Master PIN.
+                  </p>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Close Button */}
+          <button
+            type="button"
+            onClick={() => setShowAirGapInfo(false)}
+            className="w-full py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-xs cursor-pointer shadow-lg transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none shrink-0"
+          >
+            Close
+          </button>
+        </AccessibleDialog>
 
         {/* Content Container */}
         <main className="w-full py-1">
