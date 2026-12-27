@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
+import { useRuntimeCapabilities } from "../../lib/capabilities";
 import {
   isTauriEnvironment,
   loadSmtpConfig,
@@ -56,6 +57,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
   onDone,
   onEnrollPhone,
 }) => {
+  const capabilities = useRuntimeCapabilities();
   const [savedStatus, setSavedStatus] = useState<Record<number, string>>({});
   const [zipSavedPath, setZipSavedPath] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -108,10 +110,11 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
   };
 
   useEffect(() => {
+    if (!capabilities.supportsSmtp) return;
     loadSmtpConfig().then((cfg) => {
       if (cfg) setSmtpConfig(cfg);
     });
-  }, []);
+  }, [capabilities.supportsSmtp]);
 
   const handleCopyText = (text: string, keyId: string) => {
     navigator.clipboard.writeText(text);
@@ -162,32 +165,40 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         }
       } else {
         const defaultFilename = isPqc
-          ? `custodian_${share.custodian_id}.pqc`
-          : `custodian_${share.custodian_id}.dkey`;
+          ? `custodian_${share.custodian_id}_${sanitizedLabel}.pqc`
+          : `custodian_${share.custodian_id}_${sanitizedLabel}.dkey`;
 
-        const payloadObj = isPqc
-          ? {
-              algorithm: "NIST-FIPS-203-ML-KEM-768",
-              custodian_id: share.custodian_id,
-              label: share.label,
-              public_key_base64: share.pqc_public_key_base64,
-              private_key_base64: share.pqc_private_key_base64,
-              pin_protected: !!pin,
-            }
-          : share.share;
+        const { createWebKeyFileContent } = await import("../../lib/webCrypto");
+        const serializedJson = await createWebKeyFileContent(
+          isPqc
+            ? {
+                pqcPublicKeyBase64: share.pqc_public_key_base64,
+                pqcPrivateKeyBase64: share.pqc_private_key_base64,
+                custodianId: share.custodian_id,
+                label: share.label,
+                algorithm: "NIST-FIPS-203-ML-KEM-768",
+                pin,
+              }
+            : {
+                share: share.share,
+                custodianId: share.custodian_id,
+                label: share.label,
+                pin,
+              },
+        );
 
-        const dataStr = `data:text/json;charset=utf-8,${encodeURIComponent(
-          JSON.stringify(payloadObj, null, 2),
-        )}`;
+        const blob = new Blob([serializedJson], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
         const downloadAnchor = document.createElement("a");
-        downloadAnchor.setAttribute("href", dataStr);
+        downloadAnchor.setAttribute("href", url);
         downloadAnchor.setAttribute("download", defaultFilename);
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
         setSavedStatus((prev) => ({
           ...prev,
-          [share.custodian_id]: defaultFilename,
+          [share.custodian_id]: `${defaultFilename}${pin ? " (PIN Protected)" : ""}`,
         }));
       }
     } catch (err) {
@@ -259,21 +270,18 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
           setZipSavedPath(fname);
         }
       } else {
-        const bundle = {
-          description: "DualCrypt Key Shares & Post-Quantum Tokens",
-          timestamp: new Date().toISOString(),
-          shares: exportedShares,
-        };
-        const dataStr = `data:text/json;charset=utf-8,${encodeURIComponent(
-          JSON.stringify(bundle, null, 2),
-        )}`;
+        const { createWebKeyFilesZip } = await import("../../lib/webCrypto");
+        const zipBytes = await createWebKeyFilesZip(exportedShares, sharePins);
+        const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+        const url = URL.createObjectURL(blob);
         const downloadAnchor = document.createElement("a");
-        downloadAnchor.setAttribute("href", dataStr);
-        downloadAnchor.setAttribute("download", "all_custodian_keys_bundle.json");
+        downloadAnchor.setAttribute("href", url);
+        downloadAnchor.setAttribute("download", "all_custodian_keys.zip");
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
-        setZipSavedPath("all_custodian_keys_bundle.json");
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        setZipSavedPath("all_custodian_keys.zip");
       }
     } catch (err) {
       console.error("Bulk save error:", err);
@@ -628,17 +636,25 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                     {/* Email Share Button */}
                     <button
                       type="button"
-                      onClick={() => handleOpenEmailModal(s)}
-                      className="relative inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-teal-600 text-slate-300 hover:text-white px-2.5 py-1.5 text-xs font-semibold border border-slate-700 hover:border-teal-500 transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
+                      disabled={!capabilities.supportsSmtp}
+                      onClick={() => capabilities.supportsSmtp && handleOpenEmailModal(s)}
+                      className={cn(
+                        "relative inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold border transition-all focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none",
+                        capabilities.supportsSmtp
+                          ? "bg-slate-800 hover:bg-teal-600 text-slate-300 hover:text-white border-slate-700 hover:border-teal-500 cursor-pointer"
+                          : "bg-slate-900/60 text-slate-500 border-slate-800 cursor-not-allowed opacity-60",
+                      )}
                       title={
-                        !smtpConfig
-                          ? "SMTP server is not configured in Settings"
-                          : "Send directly to custodian via email"
+                        !capabilities.supportsSmtp
+                          ? "Desktop App Required: Direct SMTP email dispatch is unavailable in browser mode"
+                          : !smtpConfig
+                            ? "SMTP server is not configured in Settings"
+                            : "Send directly to custodian via email"
                       }
                     >
                       <Mail className="h-3.5 w-3.5" />
-                      <span>Email</span>
-                      {!smtpConfig && (
+                      <span>{capabilities.supportsSmtp ? "Email" : "Email (Desktop)"}</span>
+                      {capabilities.supportsSmtp && !smtpConfig && (
                         <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
                           <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
                           <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 border border-slate-900" />

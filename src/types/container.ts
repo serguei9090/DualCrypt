@@ -28,6 +28,8 @@ export interface CustodianDescriptorInfo {
 export interface ContainerHeaderInfo {
   version: number;
   cipher: string;
+  kdf_id?: number;
+  kdf?: string;
   threshold_k: number;
   total_n: number;
   chunk_size: number;

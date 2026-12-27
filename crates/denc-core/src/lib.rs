@@ -68,6 +68,7 @@ pub struct EncryptionResult {
 pub struct HeaderInspection {
     pub version: u16,
     pub cipher_suite: CipherSuite,
+    pub kdf_id: u8,
     pub threshold_k: u8,
     pub total_n: u8,
     pub chunk_size: u32,
@@ -135,6 +136,7 @@ pub fn inspect_container<P: AsRef<Path>>(path: P) -> Result<HeaderInspection, De
     Ok(HeaderInspection {
         version: header.version,
         cipher_suite: header.cipher_suite,
+        kdf_id: header.kdf_id,
         threshold_k: header.threshold_k,
         total_n: header.total_n,
         chunk_size: header.chunk_size,

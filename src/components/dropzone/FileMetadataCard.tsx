@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Building2,
   Calendar,
   CheckCircle2,
@@ -7,7 +8,9 @@ import {
   Layers,
   Lock,
   Shield,
+  ShieldAlert,
   Tag,
+  XCircle,
 } from "lucide-react";
 import type React from "react";
 import type { ContainerHeaderInfo } from "../../types/container";
@@ -34,6 +37,17 @@ export const FileMetadataCard: React.FC<FileMetadataCardProps> = ({ metadata, fi
     }
     return "bg-emerald-500/15 text-emerald-400 border-emerald-500/40 shadow-emerald-500/10";
   };
+
+  const kdfLabel =
+    metadata.kdf ||
+    (metadata.kdf_id === 1
+      ? "Argon2id (64MB)"
+      : metadata.kdf_id !== undefined
+        ? `Unknown KDF (ID ${metadata.kdf_id})`
+        : "Unknown KDF");
+
+  const sigValid = metadata.is_signature_valid === true;
+  const sigInvalid = metadata.is_signature_valid === false;
 
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 backdrop-blur-md space-y-4">
@@ -151,7 +165,7 @@ export const FileMetadataCard: React.FC<FileMetadataCardProps> = ({ metadata, fi
             <Cpu className="h-3.5 w-3.5 text-purple-400" />
             <span>KDF Engine</span>
           </div>
-          <div className="font-mono text-base font-bold text-slate-100">Argon2id (64MB)</div>
+          <div className="font-mono text-base font-bold text-slate-100">{kdfLabel}</div>
         </div>
 
         <div className="rounded-xl border border-slate-800/60 bg-slate-950/60 p-3">
@@ -164,22 +178,58 @@ export const FileMetadataCard: React.FC<FileMetadataCardProps> = ({ metadata, fi
       </div>
 
       {metadata.signature_block && (
-        <div className="rounded-xl border border-purple-500/30 bg-purple-950/20 p-3.5 flex items-center justify-between">
+        <div
+          className={`rounded-xl border p-3.5 flex items-center justify-between ${
+            sigValid
+              ? "border-purple-500/30 bg-purple-950/20"
+              : sigInvalid
+                ? "border-rose-500/40 bg-rose-950/25"
+                : "border-amber-500/35 bg-amber-950/20"
+          }`}
+        >
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-400">
-              <Shield className="h-5 w-5" />
+            <div
+              className={`p-2 rounded-lg border ${
+                sigValid
+                  ? "bg-purple-500/10 border-purple-500/30 text-purple-400"
+                  : sigInvalid
+                    ? "bg-rose-500/10 border-rose-500/40 text-rose-400"
+                    : "bg-amber-500/10 border-amber-500/35 text-amber-400"
+              }`}
+            >
+              {sigValid ? (
+                <Shield className="h-5 w-5" />
+              ) : sigInvalid ? (
+                <AlertTriangle className="h-5 w-5" />
+              ) : (
+                <ShieldAlert className="h-5 w-5" />
+              )}
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-slate-100">
                   {metadata.signature_block.author_label}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-400 font-semibold">
-                  <CheckCircle2 className="h-3 w-3" /> FIPS 204 Signature Valid
-                </span>
+                {sigValid ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono text-emerald-400 font-semibold">
+                    <CheckCircle2 className="h-3 w-3" /> FIPS 204 Signature Valid
+                  </span>
+                ) : sigInvalid ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/40 px-2 py-0.5 text-[10px] font-mono text-rose-300 font-semibold">
+                    <XCircle className="h-3 w-3" /> Signature Invalid
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-[10px] font-mono text-amber-300 font-semibold">
+                    <ShieldAlert className="h-3 w-3" /> Unverified
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-400 font-mono">
-                Cryptographically signed with NIST FIPS 204 ML-DSA-65 (Anti-Tamper Verified)
+                {sigValid
+                  ? "Cryptographically signed with NIST FIPS 204 ML-DSA-65 (Anti-Tamper Verified)"
+                  : sigInvalid
+                    ? "NIST FIPS 204 ML-DSA-65 verification failed — header may have been tampered with"
+                    : "Signature block present, but cryptographic verification status is unavailable"}
               </p>
             </div>
           </div>

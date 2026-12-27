@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct HeaderMetadataResponse {
     pub version: u16,
     pub cipher: String,
+    pub kdf_id: u8,
+    pub kdf: String,
     pub threshold_k: u8,
     pub total_n: u8,
     pub chunk_size: u32,
@@ -53,9 +55,16 @@ pub fn inspect_denc_file(file_path: String) -> Result<HeaderMetadataResponse, St
         denc_core::cipher::CipherSuite::XChaCha20Poly1305 => "XChaCha20-Poly1305",
     };
 
+    let kdf_str = match header.kdf_id {
+        1 => "Argon2id (64MB)".to_string(),
+        other => format!("Unknown KDF (ID {other})"),
+    };
+
     Ok(HeaderMetadataResponse {
         version: header.version,
         cipher: cipher_str.to_string(),
+        kdf_id: header.kdf_id,
+        kdf: kdf_str,
         threshold_k: header.threshold_k,
         total_n: header.total_n,
         chunk_size: header.chunk_size,

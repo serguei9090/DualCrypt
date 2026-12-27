@@ -72,7 +72,11 @@ export async function executeDecryption(
 }
 
 export async function cancelJob(jobId: string): Promise<void> {
-  if (!isTauriEnvironment()) return;
+  if (!isTauriEnvironment()) {
+    const { cancelWebCryptoJob } = await import("./webCrypto");
+    cancelWebCryptoJob(jobId);
+    return;
+  }
   await invoke("cancel_active_job", { jobId });
 }
 
@@ -82,6 +86,8 @@ export interface KeyFileParseResult {
   pqc_private_key_base64?: string;
   is_pin_protected: boolean;
   is_pqc: boolean;
+  algorithm?: string;
+  label?: string;
 }
 
 export interface SmtpConfig {
@@ -237,7 +243,7 @@ export async function parseKeyFile(
   if (!isTauriEnvironment()) {
     if (fileContent) {
       const { parseWebKeyFileContent } = await import("./webCrypto");
-      return parseWebKeyFileContent(fileContent, pin);
+      return await parseWebKeyFileContent(fileContent, pin);
     }
     throw new Error("No key file content provided in browser mode");
   }
@@ -246,16 +252,19 @@ export async function parseKeyFile(
 
 export async function saveSmtpConfig(config: SmtpConfig): Promise<void> {
   if (!isTauriEnvironment()) {
-    localStorage.setItem("dual_smtp_config", JSON.stringify(config));
-    return;
+    throw new Error(
+      "Desktop App Required: SMTP configuration and credential storage are only available in the DualCrypt Desktop App.",
+    );
   }
   await invoke("save_smtp_config", { config });
 }
 
 export async function loadSmtpConfig(): Promise<SmtpConfig | null> {
   if (!isTauriEnvironment()) {
-    const raw = localStorage.getItem("dual_smtp_config");
-    return raw ? JSON.parse(raw) : null;
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("dual_smtp_config");
+    }
+    return null;
   }
   return await invoke<SmtpConfig | null>("load_smtp_config");
 }
@@ -265,8 +274,9 @@ export async function testSmtpConnection(
   testRecipient: string,
 ): Promise<string> {
   if (!isTauriEnvironment()) {
-    await new Promise((r) => setTimeout(r, 600));
-    return `[Mock Web] Test email sent successfully to ${testRecipient}`;
+    throw new Error(
+      "Desktop App Required: Direct SMTP relay connections are blocked in browser mode.",
+    );
   }
   return await invoke<string>("test_smtp_connection", {
     config,
@@ -276,8 +286,9 @@ export async function testSmtpConnection(
 
 export async function sendCustodianKeyEmail(request: SendCustodianEmailParams): Promise<string> {
   if (!isTauriEnvironment()) {
-    await new Promise((r) => setTimeout(r, 800));
-    return `[Mock Web] Share emailed to ${request.recipient_email}`;
+    throw new Error(
+      "Desktop App Required: Emailing custodian keys via SMTP is only supported in the DualCrypt Desktop App.",
+    );
   }
   return await invoke<string>("send_custodian_key_email", { request });
 }
@@ -292,13 +303,9 @@ export interface WebServerStatus {
 
 export async function startLocalWebServer(host: string, port: number): Promise<WebServerStatus> {
   if (!isTauriEnvironment()) {
-    return {
-      is_running: true,
-      host,
-      port,
-      url: host === "0.0.0.0" ? `http://localhost:${port}` : `http://${host}:${port}`,
-      is_public: host === "0.0.0.0",
-    };
+    throw new Error(
+      "Desktop App Required: The embedded local web server cannot be started from a browser sandbox.",
+    );
   }
   return await invoke<WebServerStatus>("start_local_web_server", { host, port });
 }
