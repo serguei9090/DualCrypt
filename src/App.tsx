@@ -10,7 +10,7 @@ import {
   Unlock,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AirGapDesktopModal } from "./components/airgap/AirGapDesktopModal";
 import { EnrollmentQrModal } from "./components/airgap/EnrollmentQrModal";
 import {
@@ -49,18 +49,29 @@ import type {
   ExportedShare,
 } from "./types/container";
 
+interface CompletionData {
+  title: string;
+  message: string;
+  bytes: number;
+  shares?: ExportedShare[];
+  containerFilename?: string;
+  containerBytes?: Uint8Array;
+  isDecryption?: boolean;
+  decryptedBytes?: Uint8Array;
+  decryptedFilename?: string;
+}
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("encrypt");
 
-  // Source File State
-  const [filePath, setFilePath] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [fileSize, setFileSize] = useState<number | null>(null);
-
-  // Optical Air-Gap Handshake & Enrollment State
-  const [airGapModalCustodian, setAirGapModalCustodian] = useState<CustodianDescriptorInfo | null>(
-    null,
-  );
+  // Encrypt Tab Workflow State
+  const [encryptFilePath, setEncryptFilePath] = useState<string | null>(null);
+  const [encryptFileName, setEncryptFileName] = useState<string | null>(null);
+  const [encryptFileSize, setEncryptFileSize] = useState<number | null>(null);
+  const [encryptRawFile, setEncryptRawFile] = useState<File | null>(null);
+  const [encryptCompletionData, setEncryptCompletionData] = useState<CompletionData | null>(null);
+  const [encryptSavedStatus, setEncryptSavedStatus] = useState<Record<number, string>>({});
+  const [encryptZipSavedPath, setEncryptZipSavedPath] = useState<string | null>(null);
   const [enrollmentQrShare, setEnrollmentQrShare] = useState<ExportedShare | null>(null);
 
   // Author Digital Signature State (NIST FIPS 204 ML-DSA-65)
@@ -75,36 +86,16 @@ export const App: React.FC = () => {
   const [manifestPurpose, setManifestPurpose] = useState("");
   const [manifestOrganization, setManifestOrganization] = useState("");
 
-  const handleGenerateAuthorKey = async () => {
-    setIsGeneratingAuthorKey(true);
-    try {
-      const kp = await generateMlDsaKeypair();
-      setAuthorSigningKeyBase64(kp.private_key_base64);
-    } catch (err) {
-      console.error("Failed to generate author signing key:", err);
-    } finally {
-      setIsGeneratingAuthorKey(false);
-    }
-  };
-
-  // Inspected Header State (Decrypt mode)
+  // Decrypt Tab Workflow State
+  const [decryptFilePath, setDecryptFilePath] = useState<string | null>(null);
+  const [decryptFileName, setDecryptFileName] = useState<string | null>(null);
+  const [decryptFileSize, setDecryptFileSize] = useState<number | null>(null);
+  const [decryptRawFile, setDecryptRawFile] = useState<File | null>(null);
   const [containerMetadata, setContainerMetadata] = useState<ContainerHeaderInfo | null>(null);
-
-  // Raw file object for browser web mode
-  const [rawFile, setRawFile] = useState<File | null>(null);
-
-  // Completed State
-  const [completionData, setCompletionData] = useState<{
-    title: string;
-    message: string;
-    bytes: number;
-    shares?: ExportedShare[];
-    containerFilename?: string;
-    containerBytes?: Uint8Array;
-    isDecryption?: boolean;
-    decryptedBytes?: Uint8Array;
-    decryptedFilename?: string;
-  } | null>(null);
+  const [decryptCompletionData, setDecryptCompletionData] = useState<CompletionData | null>(null);
+  const [airGapModalCustodian, setAirGapModalCustodian] = useState<CustodianDescriptorInfo | null>(
+    null,
+  );
 
   // Collision Resolution State (Decrypt mode)
   const [collisionState, setCollisionState] = useState<{
@@ -123,31 +114,53 @@ export const App: React.FC = () => {
     isDirectory: false,
   });
 
-  // Quorum State
-  const quorum = useQuorumState(2, 2);
+  // Independent Quorum States per workflow tab
+  const encryptQuorum = useQuorumState(2, 2);
+  const decryptQuorum = useQuorumState(2, 2);
 
   // Job Streaming
   const job = useCryptoJob();
+  const [activeJobTab, setActiveJobTab] = useState<"encrypt" | "decrypt" | null>(null);
+  const [errorTab, setErrorTab] = useState<"encrypt" | "decrypt" | null>(null);
+  const launchCheckedRef = useRef(false);
+
+  const handleGenerateAuthorKey = async () => {
+    setIsGeneratingAuthorKey(true);
+    try {
+      const kp = await generateMlDsaKeypair();
+      setAuthorSigningKeyBase64(kp.private_key_base64);
+    } catch (err) {
+      console.error("Failed to generate author signing key:", err);
+    } finally {
+      setIsGeneratingAuthorKey(false);
+    }
+  };
 
   // Handle File Selection in Encrypt Mode
   const handleEncryptFileSelected = (path: string, name: string, size?: number, fileObj?: File) => {
-    setFilePath(path);
-    setFileName(name);
-    setFileSize(size || null);
-    setRawFile(fileObj || null);
-    setCompletionData(null);
-    job.setError(null);
+    setEncryptFilePath(path);
+    setEncryptFileName(name);
+    setEncryptFileSize(size || null);
+    setEncryptRawFile(fileObj || null);
+    setEncryptCompletionData(null);
+    setEncryptSavedStatus({});
+    setEncryptZipSavedPath(null);
+    if (errorTab === "encrypt") {
+      job.setError(null);
+      setErrorTab(null);
+    }
   };
 
   // Handle File Selection in Decrypt Mode
   const handleDecryptFileSelected = useCallback(
     async (path: string, name: string, size?: number, fileObj?: File) => {
-      setFilePath(path);
-      setFileName(name);
-      setFileSize(size || null);
-      setRawFile(fileObj || null);
-      setCompletionData(null);
+      setDecryptFilePath(path);
+      setDecryptFileName(name);
+      setDecryptFileSize(size || null);
+      setDecryptRawFile(fileObj || null);
+      setDecryptCompletionData(null);
       job.setError(null);
+      setErrorTab(null);
 
       try {
         let fileBytes: Uint8Array | undefined;
@@ -156,7 +169,7 @@ export const App: React.FC = () => {
         }
         const meta = await inspectDencFile(path, fileBytes);
         setContainerMetadata(meta);
-        quorum.setFromHeaderCustodians(
+        decryptQuorum.setFromHeaderCustodians(
           meta.threshold_k,
           meta.total_n,
           meta.cipher,
@@ -168,14 +181,18 @@ export const App: React.FC = () => {
           })),
         );
       } catch (err) {
+        setErrorTab("decrypt");
         job.setError(`Failed to parse .denc header: ${String(err)}`);
       }
     },
-    [job, quorum],
+    [job, decryptQuorum],
   );
 
   // Detect CLI file double-click from Windows Explorer file associations
   useEffect(() => {
+    if (launchCheckedRef.current) return;
+    launchCheckedRef.current = true;
+
     const checkLaunchArgs = async () => {
       const launchPath = await getLaunchFile();
       if (launchPath) {
@@ -189,12 +206,12 @@ export const App: React.FC = () => {
 
   // Execute Encryption
   const handleStartEncryption = async () => {
-    if (!filePath || !fileName) return;
+    if (!encryptFilePath || !encryptFileName) return;
 
-    let outputPath = `${filePath}.denc`;
+    let outputPath = `${encryptFilePath}.denc`;
     if (isTauriEnvironment()) {
       const selected = await save({
-        defaultPath: `${fileName}.denc`,
+        defaultPath: `${encryptFileName}.denc`,
         filters: [{ name: "DualCrypt Encrypted Container", extensions: ["denc"] }],
       });
       if (!selected) return;
@@ -202,10 +219,12 @@ export const App: React.FC = () => {
     }
 
     try {
+      setActiveJobTab("encrypt");
+      setErrorTab(null);
       job.startJob("encrypt-job");
 
       const timelocksMap: Record<number, number> = {};
-      for (const c of quorum.custodians) {
+      for (const c of encryptQuorum.custodians) {
         if (c.timelockNotBeforeUtc && c.timelockNotBeforeUtc > Math.floor(Date.now() / 1000)) {
           timelocksMap[c.custodianId] = c.timelockNotBeforeUtc;
         }
@@ -213,18 +232,18 @@ export const App: React.FC = () => {
       const hasTimelocks = Object.keys(timelocksMap).length > 0;
 
       let fileBytes: Uint8Array | undefined;
-      if (!isTauriEnvironment() && rawFile) {
-        fileBytes = new Uint8Array(await rawFile.arrayBuffer());
+      if (!isTauriEnvironment() && encryptRawFile) {
+        fileBytes = new Uint8Array(await encryptRawFile.arrayBuffer());
       }
 
       const res = await executeEncryption(
         {
-          input_path: filePath,
+          input_path: encryptFilePath,
           output_path: outputPath,
-          cipher: quorum.cipher,
-          threshold_k: quorum.thresholdK,
-          total_n: quorum.totalN,
-          custodians: quorum.custodians.map((c) => ({
+          cipher: encryptQuorum.cipher,
+          threshold_k: encryptQuorum.thresholdK,
+          total_n: encryptQuorum.totalN,
+          custodians: encryptQuorum.custodians.map((c) => ({
             custodian_id: c.custodianId,
             label: c.label,
             auth_type: c.authType === "pqc" ? "postquantum" : c.authType,
@@ -244,7 +263,7 @@ export const App: React.FC = () => {
                   purpose: manifestPurpose.trim() || undefined,
                   organization: manifestOrganization.trim() || undefined,
                   created_at_utc: Math.floor(Date.now() / 1000),
-                  original_filename: fileName,
+                  original_filename: encryptFileName,
                   custodian_timelocks: hasTimelocks ? timelocksMap : undefined,
                 }
               : undefined,
@@ -254,8 +273,9 @@ export const App: React.FC = () => {
       );
 
       job.finishJob();
+      setActiveJobTab(null);
 
-      const containerName = `${fileName}.denc`;
+      const containerName = `${encryptFileName}.denc`;
 
       // In browser mode, auto-download .denc container
       if (!isTauriEnvironment() && res.encrypted_bytes) {
@@ -272,7 +292,9 @@ export const App: React.FC = () => {
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
 
-      setCompletionData({
+      setEncryptSavedStatus({});
+      setEncryptZipSavedPath(null);
+      setEncryptCompletionData({
         title: "Encryption & Quorum Split Completed",
         message: isTauriEnvironment()
           ? `Successfully encrypted to ${outputPath.split(/[\\/]/).pop()}`
@@ -286,18 +308,20 @@ export const App: React.FC = () => {
 
       logAuditEvent({
         action: "encrypt",
-        filename: fileName,
-        fileSizeFormatted: formatBytes(fileSize || res.bytes_encrypted),
+        filename: encryptFileName,
+        fileSizeFormatted: formatBytes(encryptFileSize || res.bytes_encrypted),
         rawSizeBytes: res.bytes_encrypted,
-        custodianCount: quorum.totalN,
-        thresholdK: quorum.thresholdK,
-        cipherSuite: quorum.cipher,
+        custodianCount: encryptQuorum.totalN,
+        thresholdK: encryptQuorum.thresholdK,
+        cipherSuite: encryptQuorum.cipher,
         classification: enableManifest ? manifestClassification : undefined,
         authorSigned: enableAuthorSignature && !!authorSigningKeyBase64.trim(),
         authorLabel: enableAuthorSignature ? authorLabel : undefined,
         status: "completed",
       });
     } catch (err) {
+      setActiveJobTab(null);
+      setErrorTab("encrypt");
       job.failJob(String(err));
     }
   };
@@ -308,21 +332,23 @@ export const App: React.FC = () => {
     isDirectoryPayload: boolean,
     baseFolderName: string,
   ) => {
-    if (!filePath || !fileName) return;
+    if (!decryptFilePath || !decryptFileName) return;
 
     try {
+      setActiveJobTab("decrypt");
+      setErrorTab(null);
       job.startJob("decrypt-job");
 
       let fileBytes: Uint8Array | undefined;
-      if (!isTauriEnvironment() && rawFile) {
-        fileBytes = new Uint8Array(await rawFile.arrayBuffer());
+      if (!isTauriEnvironment() && decryptRawFile) {
+        fileBytes = new Uint8Array(await decryptRawFile.arrayBuffer());
       }
 
       const res = await executeDecryption(
         {
-          input_path: filePath,
+          input_path: decryptFilePath,
           output_path: targetOutputPath,
-          credentials: quorum.custodians.map((c) => ({
+          credentials: decryptQuorum.custodians.map((c) => ({
             custodian_id: c.custodianId,
             passphrase: c.passphrase,
             share_data_json: c.shareDataJson,
@@ -334,6 +360,7 @@ export const App: React.FC = () => {
       );
 
       job.finishJob();
+      setActiveJobTab(null);
 
       const { isTarArchiveWeb } = await import("./lib/webCrypto");
       const isDirectoryDecrypted =
@@ -363,7 +390,7 @@ export const App: React.FC = () => {
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
 
-      setCompletionData({
+      setDecryptCompletionData({
         title: isDirectoryDecrypted
           ? "Quorum Attained & Folder Hierarchy Restored"
           : "Quorum Attained & Decryption Succeeded",
@@ -382,32 +409,34 @@ export const App: React.FC = () => {
 
       logAuditEvent({
         action: "decrypt",
-        filename: fileName,
+        filename: decryptFileName,
         fileSizeFormatted: formatBytes(res.bytes_decrypted),
         rawSizeBytes: res.bytes_decrypted,
-        custodianCount: quorum.totalN,
-        thresholdK: quorum.thresholdK,
-        cipherSuite: quorum.cipher,
+        custodianCount: decryptQuorum.totalN,
+        thresholdK: decryptQuorum.thresholdK,
+        cipherSuite: decryptQuorum.cipher,
         classification: containerMetadata?.manifest?.classification,
         authorSigned: !!containerMetadata?.signature_block,
         authorLabel: containerMetadata?.signature_block?.author_label,
         status: "completed",
       });
     } catch (err) {
+      setActiveJobTab(null);
+      setErrorTab("decrypt");
       job.failJob(String(err));
     }
   };
 
   // Execute Decryption Entrypoint (with collision detection)
   const handleStartDecryption = async () => {
-    if (!filePath || !fileName) return;
+    if (!decryptFilePath || !decryptFileName) return;
 
     const isDirectoryPayload = !!containerMetadata?.manifest?.is_directory;
     const baseFolderName =
-      containerMetadata?.manifest?.original_filename || fileName.replace(/\.denc$/i, "");
+      containerMetadata?.manifest?.original_filename || decryptFileName.replace(/\.denc$/i, "");
 
-    let outputPath = filePath.replace(/\.denc$/i, ".decrypted");
-    if (outputPath === filePath) outputPath = `${filePath}.out`;
+    let outputPath = decryptFilePath.replace(/\.denc$/i, ".decrypted");
+    if (outputPath === decryptFilePath) outputPath = `${decryptFilePath}.out`;
 
     if (isTauriEnvironment()) {
       if (isDirectoryPayload) {
@@ -426,7 +455,7 @@ export const App: React.FC = () => {
           outputPath = selected;
         }
       } else {
-        const defaultName = fileName.replace(/\.denc$/i, "");
+        const defaultName = decryptFileName.replace(/\.denc$/i, "");
         const selected = await save({
           defaultPath: defaultName,
         });
@@ -474,42 +503,102 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleReset = () => {
-    setFilePath(null);
-    setFileName(null);
-    setFileSize(null);
-    setContainerMetadata(null);
-    setCompletionData(null);
-    quorum.resetVerification();
-    job.setError(null);
+  const handleTabChange = (tab: ActiveTab) => {
+    if (job.isRunning) return;
+    setActiveTab(tab);
   };
+
+  const handleMarkEncryptShareExported = (custodianId: number, statusLabel: string) => {
+    setEncryptSavedStatus((prev) => ({
+      ...prev,
+      [custodianId]: statusLabel,
+    }));
+  };
+
+  const handleEncryptZipSaved = (path: string, shareIds: number[]) => {
+    setEncryptZipSavedPath(path);
+    setEncryptSavedStatus((prev) => {
+      const next = { ...prev };
+      for (const id of shareIds) {
+        if (!next[id]) {
+          next[id] = `Included in ${path}`;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleResetEncrypt = () => {
+    setEncryptFilePath(null);
+    setEncryptFileName(null);
+    setEncryptFileSize(null);
+    setEncryptRawFile(null);
+    setEncryptCompletionData(null);
+    setEncryptSavedStatus({});
+    setEncryptZipSavedPath(null);
+    setEnrollmentQrShare(null);
+    setAuthorSigningKeyBase64("");
+    encryptQuorum.resetVerification();
+    if (errorTab === "encrypt") {
+      job.setError(null);
+      setErrorTab(null);
+    }
+  };
+
+  const handleResetDecrypt = () => {
+    setDecryptFilePath(null);
+    setDecryptFileName(null);
+    setDecryptFileSize(null);
+    setDecryptRawFile(null);
+    setContainerMetadata(null);
+    setDecryptCompletionData(null);
+    setAirGapModalCustodian(null);
+    setCollisionState({
+      isOpen: false,
+      targetPath: "",
+      suggestedPath: "",
+      isDirectory: false,
+    });
+    decryptQuorum.resetVerification();
+    if (errorTab === "decrypt") {
+      job.setError(null);
+      setErrorTab(null);
+    }
+  };
+
+  const unsavedEncryptSharesCount = encryptCompletionData?.shares
+    ? encryptCompletionData.shares.filter((s) => !encryptSavedStatus[s.custodian_id]).length
+    : 0;
+
+  const activeJobFileName =
+    activeJobTab === "decrypt"
+      ? decryptFileName || "Active Payload"
+      : encryptFileName || "Active Payload";
+
+  const showErrorBanner = !!job.error && (!errorTab || errorTab === activeTab);
 
   return (
     <div className="min-h-screen bg-[#080b13] text-slate-100 cyber-grid flex flex-col font-sans">
-      <Header
-        activeTab={activeTab}
-        onTabChange={(tab) => {
-          setActiveTab(tab);
-          handleReset();
-        }}
-      />
+      <Header activeTab={activeTab} onTabChange={handleTabChange} disabled={job.isRunning} />
       <TabNav
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          setActiveTab(tab);
-          handleReset();
-        }}
+        onTabChange={handleTabChange}
+        unsavedEncryptSharesCount={unsavedEncryptSharesCount}
+        disabled={job.isRunning}
       />
 
       <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
         {/* Error Alert */}
-        {job.error && (
+        {showErrorBanner && (
           <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
             <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
             <div className="flex-1 font-mono">{job.error}</div>
             <button
               type="button"
-              onClick={() => job.setError(null)}
+              onClick={() => {
+                job.setError(null);
+                setErrorTab(null);
+              }}
               className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
             >
               Dismiss
@@ -521,392 +610,408 @@ export const App: React.FC = () => {
         {job.isRunning && job.progress && (
           <LiveCryptoProgress
             progress={job.progress}
-            fileName={fileName || "Active Payload"}
-            onAbort={job.abortActiveJob}
+            fileName={activeJobFileName}
+            onAbort={async () => {
+              await job.abortActiveJob();
+              setActiveJobTab(null);
+            }}
           />
         )}
 
-        {/* Completion Modal */}
-        {completionData && (
-          <>
-            <CompleteDialog
-              title={completionData.title}
-              message={completionData.message}
-              bytesProcessed={completionData.bytes}
-              exportedShares={completionData.shares}
-              containerFilename={completionData.containerFilename}
-              containerBytes={completionData.containerBytes}
-              isDecryption={completionData.isDecryption}
-              decryptedBytes={completionData.decryptedBytes}
-              decryptedFilename={completionData.decryptedFilename}
-              onDone={handleReset}
-              onEnrollPhone={(share) => setEnrollmentQrShare(share)}
-            />
-
-            {enrollmentQrShare && (
-              <EnrollmentQrModal
-                isOpen={!!enrollmentQrShare}
-                onClose={() => setEnrollmentQrShare(null)}
-                share={enrollmentQrShare}
-                fileName={fileName || "Vault"}
-              />
-            )}
-          </>
-        )}
-
-        {!job.isRunning && !completionData && (
+        {!job.isRunning && (
           <>
             {/* 1. ENCRYPT TAB */}
-            {activeTab === "encrypt" && (
-              <div className="space-y-6">
-                <FileDropzone
-                  onFileSelected={handleEncryptFileSelected}
-                  selectedFileName={fileName}
-                  selectedFileSize={fileSize}
-                  acceptDencOnly={false}
-                />
+            {activeTab === "encrypt" &&
+              (encryptCompletionData ? (
+                <>
+                  <CompleteDialog
+                    title={encryptCompletionData.title}
+                    message={encryptCompletionData.message}
+                    bytesProcessed={encryptCompletionData.bytes}
+                    exportedShares={encryptCompletionData.shares}
+                    containerFilename={encryptCompletionData.containerFilename}
+                    containerBytes={encryptCompletionData.containerBytes}
+                    isDecryption={false}
+                    savedStatus={encryptSavedStatus}
+                    onShareExported={handleMarkEncryptShareExported}
+                    zipSavedPath={encryptZipSavedPath}
+                    onZipSaved={handleEncryptZipSaved}
+                    onOpenSettings={() => handleTabChange("settings")}
+                    onDone={handleResetEncrypt}
+                    onEnrollPhone={(share) => setEnrollmentQrShare(share)}
+                  />
 
-                {filePath && (
-                  <>
-                    <QuorumConfigurator
-                      thresholdK={quorum.thresholdK}
-                      totalN={quorum.totalN}
-                      cipher={quorum.cipher}
-                      onThresholdChange={quorum.handleThresholdChange}
-                      onCipherChange={quorum.setCipher}
+                  {enrollmentQrShare && (
+                    <EnrollmentQrModal
+                      isOpen={!!enrollmentQrShare}
+                      onClose={() => setEnrollmentQrShare(null)}
+                      share={enrollmentQrShare}
+                      fileName={encryptFileName || "Vault"}
                     />
+                  )}
+                </>
+              ) : (
+                <div className="space-y-6">
+                  <FileDropzone
+                    onFileSelected={handleEncryptFileSelected}
+                    selectedFileName={encryptFileName}
+                    selectedFileSize={encryptFileSize}
+                    acceptDencOnly={false}
+                  />
 
-                    <ThresholdMeter
-                      requiredK={quorum.thresholdK}
-                      totalN={quorum.totalN}
-                      providedCount={quorum.verifiedCount}
-                      isUnlocked={quorum.isQuorumMet}
-                    />
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                          Custodian Credentials Configuration ({quorum.totalN} Quadrants)
-                        </h3>
-                        <span className="text-xs text-slate-500 font-mono">
-                          Assign passphrases or key files per party
-                        </span>
-                      </div>
-
-                      <CustodianGrid
-                        custodians={quorum.custodians}
-                        mode="encrypt_setup"
-                        onCredentialSubmit={quorum.handleCredentialSubmit}
-                        onUpdateSetup={quorum.handleUpdateSetup}
+                  {encryptFilePath && (
+                    <>
+                      <QuorumConfigurator
+                        thresholdK={encryptQuorum.thresholdK}
+                        totalN={encryptQuorum.totalN}
+                        cipher={encryptQuorum.cipher}
+                        onThresholdChange={encryptQuorum.handleThresholdChange}
+                        onCipherChange={encryptQuorum.setCipher}
                       />
-                    </div>
 
-                    {/* Container Governance & Compliance Manifest */}
-                    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
-                      <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={enableManifest}
-                            onChange={(e) => setEnableManifest(e.target.checked)}
-                            className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
-                          />
-                          <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                            <Tag className="h-4 w-4 text-cyan-400" />
-                            <span>Embed Governance & Compliance Manifest (Optional)</span>
+                      <ThresholdMeter
+                        requiredK={encryptQuorum.thresholdK}
+                        totalN={encryptQuorum.totalN}
+                        providedCount={encryptQuorum.verifiedCount}
+                        isUnlocked={encryptQuorum.isQuorumMet}
+                      />
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                            Custodian Credentials Configuration ({encryptQuorum.totalN} Quadrants)
+                          </h3>
+                          <span className="text-xs text-slate-500 font-mono">
+                            Assign passphrases or key files per party
                           </span>
-                        </label>
-                        <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded-md">
-                          Provenance Passport
-                        </span>
-                      </div>
-
-                      {enableManifest && (
-                        <div className="space-y-3 pt-2 border-t border-slate-800 animate-in fade-in">
-                          {/* Classification Selector */}
-                          <div className="space-y-1.5">
-                            <span className="block text-[11px] font-medium text-slate-300">
-                              Security Classification Level
-                            </span>
-                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                              {[
-                                {
-                                  id: "TOP_SECRET",
-                                  label: "Top Secret 🔴",
-                                  border: "hover:border-rose-500",
-                                  active: "bg-rose-500/20 text-rose-400 border-rose-500/50",
-                                },
-                                {
-                                  id: "CONFIDENTIAL",
-                                  label: "Confidential 🟠",
-                                  border: "hover:border-amber-500",
-                                  active: "bg-amber-500/20 text-amber-400 border-amber-500/50",
-                                },
-                                {
-                                  id: "INTERNAL",
-                                  label: "Internal 🔵",
-                                  border: "hover:border-blue-500",
-                                  active: "bg-blue-500/20 text-blue-400 border-blue-500/50",
-                                },
-                                {
-                                  id: "RESTRICTED",
-                                  label: "Restricted 🟣",
-                                  border: "hover:border-purple-500",
-                                  active: "bg-purple-500/20 text-purple-400 border-purple-500/50",
-                                },
-                                {
-                                  id: "GENERAL",
-                                  label: "General 🟢",
-                                  border: "hover:border-emerald-500",
-                                  active:
-                                    "bg-emerald-500/20 text-emerald-400 border-emerald-500/50",
-                                },
-                              ].map((lvl) => (
-                                <button
-                                  key={lvl.id}
-                                  type="button"
-                                  onClick={() => setManifestClassification(lvl.id)}
-                                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold font-mono border transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                                    manifestClassification === lvl.id
-                                      ? lvl.active
-                                      : `bg-slate-950 text-slate-400 border-slate-800 ${lvl.border}`
-                                  }`}
-                                >
-                                  {lvl.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="manifest-purpose-input"
-                                className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
-                              >
-                                <FileText className="w-3 h-3 text-slate-400" />
-                                <span>Purpose / Scope Summary</span>
-                              </label>
-                              <input
-                                id="manifest-purpose-input"
-                                type="text"
-                                value={manifestPurpose}
-                                onChange={(e) => setManifestPurpose(e.target.value)}
-                                placeholder="e.g. Q3 Financial Audit & Disaster Recovery Archive"
-                                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                              />
-                            </div>
-
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="manifest-org-input"
-                                className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
-                              >
-                                <Building2 className="w-3 h-3 text-slate-400" />
-                                <span>Issuing Organization / Dept</span>
-                              </label>
-                              <input
-                                id="manifest-org-input"
-                                type="text"
-                                value={manifestOrganization}
-                                onChange={(e) => setManifestOrganization(e.target.value)}
-                                placeholder="e.g. Tokyo Treasury & Corporate Legal"
-                                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                              />
-                            </div>
-                          </div>
                         </div>
-                      )}
-                    </div>
 
-                    {/* Author Digital Signature (NIST FIPS 204 ML-DSA-65) */}
-                    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
-                      <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={enableAuthorSignature}
-                            onChange={(e) => setEnableAuthorSignature(e.target.checked)}
-                            className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
-                          />
-                          <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                            <ShieldCheck className="h-4 w-4 text-indigo-400" />
-                            <span>Digitally Sign Container (NIST FIPS 204 ML-DSA-65)</span>
-                          </span>
-                        </label>
-                        <span className="text-[10px] font-mono text-indigo-300 bg-indigo-950/60 border border-indigo-800/40 px-2 py-0.5 rounded-md">
-                          Anti-Tamper & Origin Proof
-                        </span>
+                        <CustodianGrid
+                          custodians={encryptQuorum.custodians}
+                          mode="encrypt_setup"
+                          onCredentialSubmit={encryptQuorum.handleCredentialSubmit}
+                          onUpdateSetup={encryptQuorum.handleUpdateSetup}
+                        />
                       </div>
 
-                      {enableAuthorSignature && (
-                        <div className="space-y-3 pt-1 border-t border-slate-800 animate-in fade-in">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="author-label-input"
-                                className="text-[11px] font-medium text-slate-300"
-                              >
-                                Author / Officer Identity
-                              </label>
-                              <input
-                                id="author-label-input"
-                                type="text"
-                                value={authorLabel}
-                                onChange={(e) => setAuthorLabel(e.target.value)}
-                                placeholder="e.g. Alice - Chief Security Officer"
-                                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
-                              />
-                            </div>
-
-                            <div className="space-y-1 flex flex-col justify-end">
-                              <button
-                                type="button"
-                                onClick={handleGenerateAuthorKey}
-                                disabled={isGeneratingAuthorKey}
-                                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
-                              >
-                                <RefreshCw
-                                  className={cn(
-                                    "h-3.5 w-3.5",
-                                    isGeneratingAuthorKey && "animate-spin",
-                                  )}
-                                />
-                                <span>
-                                  {isGeneratingAuthorKey
-                                    ? "Generating Key..."
-                                    : "⚡ Generate 1-Click Signing Key"}
-                                </span>
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                              <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
-                              {authorSigningKeyBase64 && (
-                                <span className="text-emerald-400 flex items-center gap-1">
-                                  <ShieldCheck className="h-3 w-3" /> Key Loaded
-                                </span>
-                              )}
-                            </div>
+                      {/* Container Governance & Compliance Manifest */}
+                      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
+                        <div className="flex items-center justify-between">
+                          <label className="flex items-center gap-2.5 cursor-pointer">
                             <input
-                              type="password"
-                              value={authorSigningKeyBase64}
-                              onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
-                              placeholder="Paste 32-byte Base64 ML-DSA Seed or click generate above..."
-                              className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                              type="checkbox"
+                              checked={enableManifest}
+                              onChange={(e) => setEnableManifest(e.target.checked)}
+                              className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
                             />
-                          </div>
+                            <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                              <Tag className="h-4 w-4 text-cyan-400" />
+                              <span>Embed Governance & Compliance Manifest (Optional)</span>
+                            </span>
+                          </label>
+                          <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded-md">
+                            Provenance Passport
+                          </span>
                         </div>
-                      )}
-                    </div>
 
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        onClick={handleStartEncryption}
-                        className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                      >
-                        <Lock className="h-4 w-4" />
-                        <span>Start Zero-Trust Dual-Control Encryption</span>
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+                        {enableManifest && (
+                          <div className="space-y-3 pt-2 border-t border-slate-800 animate-in fade-in">
+                            {/* Classification Selector */}
+                            <div className="space-y-1.5">
+                              <span className="block text-[11px] font-medium text-slate-300">
+                                Security Classification Level
+                              </span>
+                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                                {[
+                                  {
+                                    id: "TOP_SECRET",
+                                    label: "Top Secret 🔴",
+                                    border: "hover:border-rose-500",
+                                    active: "bg-rose-500/20 text-rose-400 border-rose-500/50",
+                                  },
+                                  {
+                                    id: "CONFIDENTIAL",
+                                    label: "Confidential 🟠",
+                                    border: "hover:border-amber-500",
+                                    active: "bg-amber-500/20 text-amber-400 border-amber-500/50",
+                                  },
+                                  {
+                                    id: "INTERNAL",
+                                    label: "Internal 🔵",
+                                    border: "hover:border-blue-500",
+                                    active: "bg-blue-500/20 text-blue-400 border-blue-500/50",
+                                  },
+                                  {
+                                    id: "RESTRICTED",
+                                    label: "Restricted 🟣",
+                                    border: "hover:border-purple-500",
+                                    active: "bg-purple-500/20 text-purple-400 border-purple-500/50",
+                                  },
+                                  {
+                                    id: "GENERAL",
+                                    label: "General 🟢",
+                                    border: "hover:border-emerald-500",
+                                    active:
+                                      "bg-emerald-500/20 text-emerald-400 border-emerald-500/50",
+                                  },
+                                ].map((lvl) => (
+                                  <button
+                                    key={lvl.id}
+                                    type="button"
+                                    onClick={() => setManifestClassification(lvl.id)}
+                                    className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold font-mono border transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                                      manifestClassification === lvl.id
+                                        ? lvl.active
+                                        : `bg-slate-950 text-slate-400 border-slate-800 ${lvl.border}`
+                                    }`}
+                                  >
+                                    {lvl.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor="manifest-purpose-input"
+                                  className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
+                                >
+                                  <FileText className="w-3 h-3 text-slate-400" />
+                                  <span>Purpose / Scope Summary</span>
+                                </label>
+                                <input
+                                  id="manifest-purpose-input"
+                                  type="text"
+                                  value={manifestPurpose}
+                                  onChange={(e) => setManifestPurpose(e.target.value)}
+                                  placeholder="e.g. Q3 Financial Audit & Disaster Recovery Archive"
+                                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                                />
+                              </div>
+
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor="manifest-org-input"
+                                  className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
+                                >
+                                  <Building2 className="w-3 h-3 text-slate-400" />
+                                  <span>Issuing Organization / Dept</span>
+                                </label>
+                                <input
+                                  id="manifest-org-input"
+                                  type="text"
+                                  value={manifestOrganization}
+                                  onChange={(e) => setManifestOrganization(e.target.value)}
+                                  placeholder="e.g. Tokyo Treasury & Corporate Legal"
+                                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Author Digital Signature (NIST FIPS 204 ML-DSA-65) */}
+                      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
+                        <div className="flex items-center justify-between">
+                          <label className="flex items-center gap-2.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={enableAuthorSignature}
+                              onChange={(e) => setEnableAuthorSignature(e.target.checked)}
+                              className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
+                            />
+                            <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                              <ShieldCheck className="h-4 w-4 text-indigo-400" />
+                              <span>Digitally Sign Container (NIST FIPS 204 ML-DSA-65)</span>
+                            </span>
+                          </label>
+                          <span className="text-[10px] font-mono text-indigo-300 bg-indigo-950/60 border border-indigo-800/40 px-2 py-0.5 rounded-md">
+                            Anti-Tamper & Origin Proof
+                          </span>
+                        </div>
+
+                        {enableAuthorSignature && (
+                          <div className="space-y-3 pt-1 border-t border-slate-800 animate-in fade-in">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label
+                                  htmlFor="author-label-input"
+                                  className="text-[11px] font-medium text-slate-300"
+                                >
+                                  Author / Officer Identity
+                                </label>
+                                <input
+                                  id="author-label-input"
+                                  type="text"
+                                  value={authorLabel}
+                                  onChange={(e) => setAuthorLabel(e.target.value)}
+                                  placeholder="e.g. Alice - Chief Security Officer"
+                                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                />
+                              </div>
+
+                              <div className="space-y-1 flex flex-col justify-end">
+                                <button
+                                  type="button"
+                                  onClick={handleGenerateAuthorKey}
+                                  disabled={isGeneratingAuthorKey}
+                                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                >
+                                  <RefreshCw
+                                    className={cn(
+                                      "h-3.5 w-3.5",
+                                      isGeneratingAuthorKey && "animate-spin",
+                                    )}
+                                  />
+                                  <span>
+                                    {isGeneratingAuthorKey
+                                      ? "Generating Key..."
+                                      : "⚡ Generate 1-Click Signing Key"}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                                <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
+                                {authorSigningKeyBase64 && (
+                                  <span className="text-emerald-400 flex items-center gap-1">
+                                    <ShieldCheck className="h-3 w-3" /> Key Loaded
+                                  </span>
+                                )}
+                              </div>
+                              <input
+                                type="password"
+                                value={authorSigningKeyBase64}
+                                onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
+                                placeholder="Paste 32-byte Base64 ML-DSA Seed or click generate above..."
+                                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={handleStartEncryption}
+                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                        >
+                          <Lock className="h-4 w-4" />
+                          <span>Start Zero-Trust Dual-Control Encryption</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
 
             {/* 2. DECRYPT TAB */}
-            {activeTab === "decrypt" && (
-              <div className="space-y-6">
-                <FileDropzone
-                  onFileSelected={handleDecryptFileSelected}
-                  selectedFileName={fileName}
-                  selectedFileSize={fileSize}
-                  acceptDencOnly={true}
+            {activeTab === "decrypt" &&
+              (decryptCompletionData ? (
+                <CompleteDialog
+                  title={decryptCompletionData.title}
+                  message={decryptCompletionData.message}
+                  bytesProcessed={decryptCompletionData.bytes}
+                  isDecryption={true}
+                  decryptedBytes={decryptCompletionData.decryptedBytes}
+                  decryptedFilename={decryptCompletionData.decryptedFilename}
+                  onDone={handleResetDecrypt}
                 />
+              ) : (
+                <div className="space-y-6">
+                  <FileDropzone
+                    onFileSelected={handleDecryptFileSelected}
+                    selectedFileName={decryptFileName}
+                    selectedFileSize={decryptFileSize}
+                    acceptDencOnly={true}
+                  />
 
-                {containerMetadata && (
-                  <>
-                    <FileMetadataCard
-                      metadata={containerMetadata}
-                      fileName={fileName || "Container"}
-                    />
+                  {containerMetadata && (
+                    <>
+                      <FileMetadataCard
+                        metadata={containerMetadata}
+                        fileName={decryptFileName || "Container"}
+                      />
 
-                    <ThresholdMeter
-                      requiredK={quorum.thresholdK}
-                      totalN={quorum.totalN}
-                      providedCount={quorum.verifiedCount}
-                      isUnlocked={quorum.isQuorumMet}
-                    />
+                      <ThresholdMeter
+                        requiredK={decryptQuorum.thresholdK}
+                        totalN={decryptQuorum.totalN}
+                        providedCount={decryptQuorum.verifiedCount}
+                        isUnlocked={decryptQuorum.isQuorumMet}
+                      />
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                          Custodian Quorum Authorization
-                        </h3>
-                        <span className="text-xs text-slate-400 font-mono">
-                          Submit {quorum.thresholdK} of {quorum.totalN} credentials to unlock
-                        </span>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                            Custodian Quorum Authorization
+                          </h3>
+                          <span className="text-xs text-slate-400 font-mono">
+                            Submit {decryptQuorum.thresholdK} of {decryptQuorum.totalN} credentials
+                            to unlock
+                          </span>
+                        </div>
+
+                        <CustodianGrid
+                          custodians={decryptQuorum.custodians}
+                          mode="decrypt_unlock"
+                          onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
+                          onAirGapClick={(id) => {
+                            const c = containerMetadata?.custodians.find(
+                              (x) => x.custodian_id === id,
+                            );
+                            if (c) setAirGapModalCustodian(c);
+                          }}
+                        />
                       </div>
 
-                      <CustodianGrid
-                        custodians={quorum.custodians}
-                        mode="decrypt_unlock"
-                        onCredentialSubmit={quorum.handleCredentialSubmit}
-                        onAirGapClick={(id) => {
-                          const c = containerMetadata?.custodians.find(
-                            (x) => x.custodian_id === id,
-                          );
-                          if (c) setAirGapModalCustodian(c);
-                        }}
+                      {/* Air-Gap Optical Handshake Modal */}
+                      {airGapModalCustodian && containerMetadata && (
+                        <AirGapDesktopModal
+                          isOpen={!!airGapModalCustodian}
+                          onClose={() => setAirGapModalCustodian(null)}
+                          custodian={airGapModalCustodian}
+                          containerMetadata={containerMetadata}
+                          fileName={decryptFileName || "Container"}
+                          onResponseReceived={(resp) => {
+                            decryptQuorum.handleCredentialSubmit({
+                              custodianId: resp.custodianId,
+                              passphrase: resp.passphrase,
+                              keyFileContent: resp.shareDataJson,
+                              pqcPrivateKeyBase64: resp.pqcPrivateKeyBase64,
+                              authType: "passphrase",
+                            });
+                          }}
+                        />
+                      )}
+
+                      <CollisionResolutionModal
+                        isOpen={collisionState.isOpen}
+                        targetPath={collisionState.targetPath}
+                        suggestedPath={collisionState.suggestedPath}
+                        isDirectory={collisionState.isDirectory}
+                        onSelectAction={handleCollisionAction}
                       />
-                    </div>
 
-                    {/* Air-Gap Optical Handshake Modal */}
-                    {airGapModalCustodian && containerMetadata && (
-                      <AirGapDesktopModal
-                        isOpen={!!airGapModalCustodian}
-                        onClose={() => setAirGapModalCustodian(null)}
-                        custodian={airGapModalCustodian}
-                        containerMetadata={containerMetadata}
-                        fileName={fileName || "Container"}
-                        onResponseReceived={(resp) => {
-                          quorum.handleCredentialSubmit({
-                            custodianId: resp.custodianId,
-                            passphrase: resp.passphrase,
-                            keyFileContent: resp.shareDataJson,
-                            pqcPrivateKeyBase64: resp.pqcPrivateKeyBase64,
-                            authType: "passphrase",
-                          });
-                        }}
-                      />
-                    )}
-
-                    <CollisionResolutionModal
-                      isOpen={collisionState.isOpen}
-                      targetPath={collisionState.targetPath}
-                      suggestedPath={collisionState.suggestedPath}
-                      isDirectory={collisionState.isDirectory}
-                      onSelectAction={handleCollisionAction}
-                    />
-
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        disabled={!quorum.isQuorumMet}
-                        onClick={handleStartDecryption}
-                        className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
-                      >
-                        <Unlock className="h-4 w-4" />
-                        <span>Reconstruct Key & Decrypt File</span>
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          disabled={!decryptQuorum.isQuorumMet}
+                          onClick={handleStartDecryption}
+                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
+                        >
+                          <Unlock className="h-4 w-4" />
+                          <span>Reconstruct Key & Decrypt File</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
 
             {/* 3. KEY TOOLS & ESCROW TAB */}
             {activeTab === "keytools" && <KeyEscrowView />}
