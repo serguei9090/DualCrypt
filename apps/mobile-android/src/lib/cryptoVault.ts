@@ -42,18 +42,19 @@ export function generateRandomBytes(length: number): Uint8Array {
 }
 
 /**
- * Derives an AES-256-GCM CryptoKey from a Master PIN and salt using PBKDF2 (100,000 rounds).
+ * Derives raw 256-bit vault key bytes from a Master PIN and salt using PBKDF2 (100,000 rounds).
+ * Callers MUST zero the returned Uint8Array (`bytes.fill(0)`) immediately after use and
+ * MUST NEVER persist raw key bytes to localStorage or unencrypted preferences.
  */
-export async function deriveVaultKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
+export async function deriveVaultKeyBytes(pin: string, salt: Uint8Array): Promise<Uint8Array> {
   const encoder = new TextEncoder();
   const pinBytes = encoder.encode(pin);
 
   const baseKey = await crypto.subtle.importKey("raw", pinBytes, { name: "PBKDF2" }, false, [
-    "deriveKey",
     "deriveBits",
   ]);
 
-  return await crypto.subtle.deriveKey(
+  const derivedBits = await crypto.subtle.deriveBits(
     {
       name: "PBKDF2",
       salt: salt as unknown as BufferSource,
@@ -61,10 +62,35 @@ export async function deriveVaultKey(pin: string, salt: Uint8Array): Promise<Cry
       hash: "SHA-256",
     },
     baseKey,
+    256,
+  );
+
+  return new Uint8Array(derivedBits);
+}
+
+/**
+ * Imports raw 256-bit vault key bytes into a non-extractable AES-256-GCM CryptoKey.
+ */
+export async function importVaultKey(rawKeyBytes: Uint8Array): Promise<CryptoKey> {
+  return await crypto.subtle.importKey(
+    "raw",
+    rawKeyBytes as unknown as BufferSource,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"],
   );
+}
+
+/**
+ * Derives an AES-256-GCM CryptoKey from a Master PIN and salt using PBKDF2 (100,000 rounds).
+ */
+export async function deriveVaultKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
+  const rawBytes = await deriveVaultKeyBytes(pin, salt);
+  try {
+    return await importVaultKey(rawBytes);
+  } finally {
+    rawBytes.fill(0);
+  }
 }
 
 /**

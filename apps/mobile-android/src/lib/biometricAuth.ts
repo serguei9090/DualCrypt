@@ -1,106 +1,206 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
 /**
- * Genuine Platform Biometric Authentication Interface
- * Supports Android Hardware Biometric Enclave (via Tauri v2 Biometric IPC)
- * and WebAuthn / Platform Authenticator (Windows Hello, Mac Touch ID, Android Chrome).
+ * Capacitor Android Hardware Keystore + BiometricPrompt Bridge
  *
- * Strict Security Guardrail: ZERO SIMULATION / ZERO AUTO-UNLOCK MOCKS.
+ * Replaces the legacy Tauri-only biometric stub with native Android Keystore
+ * key wrapping/unwrapping bound to strong per-use biometric authentication.
+ *
+ * Strict Security Guardrail:
+ * - ZERO simulation / ZERO auto-unlock mocks.
+ * - Unwrapped vault key material is never persisted to localStorage or unencrypted preferences.
  */
 
+export type BiometricAvailabilityStatus =
+  "available" | "none_enrolled" | "unavailable" | "unsupported_runtime";
+
+export interface BiometricAvailability {
+  available: boolean;
+  hardwareBacked: boolean;
+  status: BiometricAvailabilityStatus;
+  reason?: string;
+}
+
+export type BiometricErrorCode = "USER_CANCELLED" | "KEY_INVALIDATED" | "UNAVAILABLE" | "ERROR";
+
+export interface BiometricWrapResult {
+  success: boolean;
+  wrappedKeyBase64?: string;
+  error?: string;
+  code?: BiometricErrorCode;
+}
+
+export interface BiometricUnwrapResult {
+  success: boolean;
+  rawKeyBase64?: string;
+  error?: string;
+  code?: BiometricErrorCode;
+}
+
+interface BiometricKeystorePlugin {
+  isAvailable(): Promise<BiometricAvailability>;
+  authenticate(options: { title?: string; subtitle?: string }): Promise<{ success: boolean }>;
+  wrapVaultKey(options: {
+    rawKeyBase64: string;
+    title?: string;
+    subtitle?: string;
+  }): Promise<{ wrappedKeyBase64: string }>;
+  unwrapVaultKey(options: {
+    wrappedKeyBase64: string;
+    title?: string;
+    subtitle?: string;
+  }): Promise<{ rawKeyBase64: string }>;
+  clearKey(): Promise<void>;
+}
+
+const BiometricKeystore = registerPlugin<BiometricKeystorePlugin>("BiometricKeystore");
+
+export function isAndroidCapacitorRuntime(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+}
+
+function classifyPluginError(err: unknown): { code: BiometricErrorCode; message: string } {
+  const errObj = err as { code?: string; message?: string } | undefined;
+  const rawCode = typeof errObj?.code === "string" ? errObj.code.toUpperCase() : "";
+  const message =
+    typeof errObj?.message === "string" && errObj.message.trim().length > 0
+      ? errObj.message
+      : "Hardware biometric operation failed. Please use your Master PIN.";
+
+  if (rawCode === "KEY_INVALIDATED") {
+    return { code: "KEY_INVALIDATED", message };
+  }
+  if (rawCode === "USER_CANCELLED") {
+    return { code: "USER_CANCELLED", message };
+  }
+  if (rawCode === "UNAVAILABLE") {
+    return { code: "UNAVAILABLE", message };
+  }
+  return { code: "ERROR", message };
+}
+
+export async function getBiometricAvailability(): Promise<BiometricAvailability> {
+  if (!isAndroidCapacitorRuntime()) {
+    return {
+      available: false,
+      hardwareBacked: false,
+      status: "unsupported_runtime",
+      reason:
+        "Android Hardware Keystore biometrics require the native Android app. Unlock with your Master PIN in browser preview.",
+    };
+  }
+
+  try {
+    return await BiometricKeystore.isAvailable();
+  } catch (err) {
+    const classified = classifyPluginError(err);
+    return {
+      available: false,
+      hardwareBacked: false,
+      status: "unavailable",
+      reason: classified.message,
+    };
+  }
+}
+
 export async function isBiometricHardwareAvailable(): Promise<boolean> {
-  // 1. Check if running in Tauri v2 environment on Android
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    try {
-      const internals = (
-        window as unknown as { __TAURI_INTERNALS__?: { invoke: (cmd: string) => Promise<unknown> } }
-      ).__TAURI_INTERNALS__;
-      if (internals?.invoke) {
-        await internals.invoke("plugin:biometric|status");
-        return true;
-      }
-      return true;
-    } catch {
-      return false;
-    }
+  const availability = await getBiometricAvailability();
+  return availability.available;
+}
+
+export async function wrapVaultKeyWithBiometrics(
+  rawKeyBase64: string,
+  subtitle = "Authenticate to bind your vault key to Android Hardware Keystore",
+): Promise<BiometricWrapResult> {
+  if (!isAndroidCapacitorRuntime()) {
+    return {
+      success: false,
+      code: "UNAVAILABLE",
+      error: "Android Hardware Keystore is unavailable in browser runtime.",
+    };
   }
 
-  // 2. Check if running in browser with WebAuthn Platform Authenticator support
-  if (
-    typeof window !== "undefined" &&
-    window.PublicKeyCredential &&
-    typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === "function"
-  ) {
-    try {
-      return await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-    } catch {
-      return false;
-    }
+  try {
+    const { wrappedKeyBase64 } = await BiometricKeystore.wrapVaultKey({
+      rawKeyBase64,
+      title: "Bind Hardware Biometrics",
+      subtitle,
+    });
+    return { success: true, wrappedKeyBase64 };
+  } catch (err) {
+    const classified = classifyPluginError(err);
+    return {
+      success: false,
+      code: classified.code,
+      error: classified.message,
+    };
+  }
+}
+
+export async function unwrapVaultKeyWithBiometrics(
+  wrappedKeyBase64: string,
+  subtitle = "Authenticate to unlock DualCrypt Vault",
+): Promise<BiometricUnwrapResult> {
+  if (!isAndroidCapacitorRuntime()) {
+    return {
+      success: false,
+      code: "UNAVAILABLE",
+      error: "Android Hardware Keystore is unavailable in browser runtime. Enter your Master PIN.",
+    };
   }
 
-  return false;
+  try {
+    const { rawKeyBase64 } = await BiometricKeystore.unwrapVaultKey({
+      wrappedKeyBase64,
+      title: "Unlock DualCrypt Vault",
+      subtitle,
+    });
+    return { success: true, rawKeyBase64 };
+  } catch (err) {
+    const classified = classifyPluginError(err);
+    return {
+      success: false,
+      code: classified.code,
+      error: classified.message,
+    };
+  }
 }
 
 export async function authenticateWithBiometrics(
   reason = "Authenticate to access DualCrypt Key Vault",
-): Promise<{ success: boolean; error?: string }> {
-  // 1. Tauri v2 Android Native Biometric Call
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-    try {
-      const internals = (
-        window as unknown as {
-          __TAURI_INTERNALS__?: { invoke: (cmd: string, args: unknown) => Promise<unknown> };
-        }
-      ).__TAURI_INTERNALS__;
-      if (internals?.invoke) {
-        await internals.invoke("plugin:biometric|authenticate", { reason });
-        return { success: true };
-      }
-      return { success: false, error: "Tauri Biometric runtime unavailable." };
-    } catch (err) {
-      return { success: false, error: `Android Biometric verification failed: ${String(err)}` };
-    }
+): Promise<{ success: boolean; error?: string; code?: BiometricErrorCode }> {
+  if (!isAndroidCapacitorRuntime()) {
+    return {
+      success: false,
+      code: "UNAVAILABLE",
+      error: "Biometric hardware unavailable in browser runtime. Please enter your Master PIN.",
+    };
   }
 
-  // 2. WebAuthn Platform Authenticator (Windows Hello / Touch ID / Android Chrome)
-  if (
-    typeof window !== "undefined" &&
-    window.PublicKeyCredential &&
-    navigator.credentials &&
-    typeof navigator.credentials.get === "function"
-  ) {
-    try {
-      const challenge = new Uint8Array(32);
-      crypto.getRandomValues(challenge);
+  try {
+    await BiometricKeystore.authenticate({
+      title: "DualCrypt Authenticator",
+      subtitle: reason,
+    });
+    return { success: true };
+  } catch (err) {
+    const classified = classifyPluginError(err);
+    return {
+      success: false,
+      code: classified.code,
+      error: classified.message,
+    };
+  }
+}
 
-      // Request user verification from platform authenticator
-      const assertion = await navigator.credentials.get({
-        publicKey: {
-          challenge,
-          timeout: 60000,
-          userVerification: "required",
-          rpId: window.location.hostname || "localhost",
-          allowCredentials: [],
-        },
-      });
-
-      if (assertion) {
-        return { success: true };
-      }
-      return { success: false, error: "Biometric verification was cancelled by user." };
-    } catch (err: unknown) {
-      const e = err as Error;
-      if (e.name === "NotAllowedError") {
-        return { success: false, error: "Biometric authentication cancelled or timed out." };
-      }
-      return {
-        success: false,
-        error:
-          "Biometric hardware not configured or registered on this browser. Please enter your Master PIN.",
-      };
-    }
+export async function clearBiometricKeystoreKey(): Promise<void> {
+  if (!isAndroidCapacitorRuntime()) {
+    return;
   }
 
-  return {
-    success: false,
-    error: "Biometric hardware unavailable on this platform. Please enter your Master PIN.",
-  };
+  try {
+    await BiometricKeystore.clearKey();
+  } catch {
+    // Best-effort cleanup during factory reset
+  }
 }

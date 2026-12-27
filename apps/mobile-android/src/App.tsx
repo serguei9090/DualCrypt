@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
@@ -8,6 +9,7 @@ import {
   Lock,
   Mail,
   Moon,
+  RotateCcw,
   Shield,
   Smartphone,
   Sparkles,
@@ -19,12 +21,15 @@ import { useCallback, useEffect, useState } from "react";
 import { BiometricGate } from "./components/BiometricGate";
 import { DecryptScanner } from "./components/DecryptScanner";
 import { EnrollScanner } from "./components/EnrollScanner";
+import { ResetVaultModal } from "./components/ResetVaultModal";
 import { VaultView } from "./components/VaultView";
+import { clearBiometricKeystoreKey } from "./lib/biometricAuth";
 import {
   type AuthConfig,
   loadAuthConfig,
   loadEncryptedVaultKeys,
   type VaultKeyItem,
+  wipeVaultStorage,
 } from "./lib/vaultStorage";
 
 type MobileScreen = "vault" | "enroll_scanner" | "decrypt_scanner";
@@ -43,6 +48,8 @@ export const App: React.FC = () => {
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [activeScreen, setActiveScreen] = useState<MobileScreen>("vault");
   const [keys, setKeys] = useState<VaultKeyItem[]>([]);
+  const [vaultDecryptionError, setVaultDecryptionError] = useState<string | null>(null);
+  const [showRecoveryResetModal, setShowRecoveryResetModal] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("dualcrypt_mobile_theme", theme);
@@ -54,14 +61,24 @@ export const App: React.FC = () => {
   }, [theme]);
 
   const handleUnlocked = async (vaultKey: CryptoKey, saltBytes: Uint8Array) => {
-    setSessionKey(vaultKey);
-    setSalt(saltBytes);
-    setIsUnlocked(true);
+    setVaultDecryptionError(null);
     try {
       const decryptedKeys = await loadEncryptedVaultKeys(vaultKey);
+      setSessionKey(vaultKey);
+      setSalt(saltBytes);
       setKeys(decryptedKeys);
+      setIsUnlocked(true);
     } catch (err) {
       console.error("Failed to load encrypted keys:", err);
+      setSessionKey(null);
+      setSalt(null);
+      setKeys([]);
+      setIsUnlocked(false);
+      setVaultDecryptionError(
+        err instanceof Error
+          ? err.message
+          : "Unable to decrypt stored vault keys. Ciphertext may be corrupted or encrypted with a different key.",
+      );
     }
   };
 
@@ -70,16 +87,38 @@ export const App: React.FC = () => {
     setSalt(null);
     setKeys([]);
     setIsUnlocked(false);
+    setVaultDecryptionError(null);
     setActiveScreen("vault");
   };
+
+  const handleVaultReset = useCallback(async () => {
+    await clearBiometricKeystoreKey();
+    wipeVaultStorage();
+    setSessionKey(null);
+    setSalt(null);
+    setKeys([]);
+    setIsUnlocked(false);
+    setVaultDecryptionError(null);
+    setShowRecoveryResetModal(false);
+    setActiveScreen("vault");
+    setAuthConfig(loadAuthConfig());
+  }, []);
 
   const refreshKeys = useCallback(async () => {
     if (sessionKey) {
       try {
         const updated = await loadEncryptedVaultKeys(sessionKey);
         setKeys(updated);
+        setVaultDecryptionError(null);
       } catch (err) {
         console.error("Failed to refresh keys:", err);
+        setSessionKey(null);
+        setSalt(null);
+        setKeys([]);
+        setIsUnlocked(false);
+        setVaultDecryptionError(
+          err instanceof Error ? err.message : "Vault decryption failed while loading stored keys.",
+        );
       }
     }
   }, [sessionKey]);
@@ -364,12 +403,87 @@ export const App: React.FC = () => {
         {/* Content Container */}
         <main className="w-full py-1">
           {!isUnlocked ? (
-            <BiometricGate
-              config={authConfig}
-              theme={theme}
-              onConfigured={(newCfg) => setAuthConfig(newCfg)}
-              onUnlocked={handleUnlocked}
-            />
+            vaultDecryptionError ? (
+              <div
+                role="alert"
+                className="w-full max-w-sm mx-auto py-8 space-y-5 text-center animate-in fade-in"
+              >
+                <div
+                  className={`w-16 h-16 rounded-2xl border flex items-center justify-center mx-auto ${
+                    theme === "dark"
+                      ? "bg-rose-500/10 border-rose-500/30 text-rose-400 shadow-[0_0_28px_rgba(244,63,94,0.18)]"
+                      : "bg-rose-50 border-rose-300 text-rose-600 shadow-sm"
+                  }`}
+                >
+                  <AlertTriangle className="w-7 h-7" />
+                </div>
+
+                <div className="space-y-1.5">
+                  <h1
+                    className={`text-lg font-bold ${
+                      theme === "dark" ? "text-white" : "text-slate-900"
+                    }`}
+                  >
+                    Vault Decryption Failed
+                  </h1>
+                  <p
+                    className={`text-xs max-w-xs mx-auto leading-relaxed ${
+                      theme === "dark" ? "text-slate-400" : "text-slate-600"
+                    }`}
+                  >
+                    Vault entry was blocked to protect your stored shares from an empty or corrupted
+                    state.
+                  </p>
+                </div>
+
+                <div
+                  className={`p-3.5 rounded-xl border text-left font-mono text-[11px] leading-relaxed ${
+                    theme === "dark"
+                      ? "bg-rose-950/20 border-rose-500/30 text-rose-300"
+                      : "bg-rose-50 border-rose-200 text-rose-800"
+                  }`}
+                >
+                  {vaultDecryptionError}
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setVaultDecryptionError(null)}
+                    className="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-[#070B12] font-bold text-sm shadow-[0_0_20px_rgba(6,182,212,0.28)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                  >
+                    Retry Unlock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRecoveryResetModal(true)}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none ${
+                      theme === "dark"
+                        ? "bg-rose-950/25 hover:bg-rose-950/45 border-rose-500/40 text-rose-300"
+                        : "bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700"
+                    }`}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Vault</span>
+                  </button>
+                </div>
+
+                <ResetVaultModal
+                  isOpen={showRecoveryResetModal}
+                  theme={theme}
+                  onClose={() => setShowRecoveryResetModal(false)}
+                  onConfirmReset={handleVaultReset}
+                />
+              </div>
+            ) : (
+              <BiometricGate
+                config={authConfig}
+                theme={theme}
+                onConfigured={(newCfg) => setAuthConfig(newCfg)}
+                onUnlocked={handleUnlocked}
+                onVaultReset={handleVaultReset}
+              />
+            )
           ) : (
             <>
               {activeScreen === "vault" && (
