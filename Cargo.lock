@@ -1041,8 +1041,6 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tokio",
- "tower-http",
- "zeroize",
 ]
 
 [[package]]
@@ -1061,7 +1059,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "sha3",
  "subtle",
  "tar",
  "tempfile",
@@ -1077,7 +1074,6 @@ dependencies = [
  "denc-core",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
- "js-sys",
  "rand_core 0.6.4",
  "serde",
  "serde-wasm-bindgen",
@@ -1293,12 +1289,10 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tauri-plugin-opener",
- "thiserror 2.0.20",
  "tokio",
  "tokio-util",
  "tower-http",
  "uuid",
- "zeroize",
  "zip",
 ]
 
@@ -4969,7 +4963,6 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
- "tracing",
  "url",
 ]
 
