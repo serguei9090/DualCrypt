@@ -1,7 +1,7 @@
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use denc_core::cipher::{
-    decrypt_stream_chunks, encrypt_stream_chunks, generate_base_nonce, DEFAULT_CHUNK_SIZE,
+    decrypt_stream_chunks, encrypt_stream_chunks, generate_base_nonce, DEFAULT_CHUNK_SIZE, TAG_SIZE,
 };
 use denc_core::container::{
     AuthType, CustodianDescriptor, DencHeader, DencSignatureBlock, FORMAT_VERSION_1,
@@ -20,6 +20,17 @@ use rand_core::{OsRng, RngCore};
 use std::io::{BufReader, Cursor, Write};
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroize;
+
+fn expected_encrypted_container_len(
+    header_len: usize,
+    payload_len: usize,
+    chunk_size: usize,
+) -> usize {
+    let num_chunks = payload_len.div_ceil(chunk_size.max(1)).max(1);
+    header_len
+        .saturating_add(payload_len)
+        .saturating_add(num_chunks.saturating_mul(4 + TAG_SIZE))
+}
 
 #[wasm_bindgen]
 pub fn wasm_generate_pqc_keypair() -> Result<JsValue, JsValue> {
@@ -284,7 +295,9 @@ pub fn wasm_encrypt_payload(payload_bytes: &[u8], params_json: &str) -> Result<J
         .serialize()
         .map_err(|e| JsValue::from_str(&format!("Serialize header failed: {}", e)))?;
 
-    let mut output_bytes = Vec::new();
+    let expected_len =
+        expected_encrypted_container_len(header_bytes.len(), payload_bytes.len(), chunk_size);
+    let mut output_bytes = Vec::with_capacity(expected_len);
     output_bytes
         .write_all(&header_bytes)
         .map_err(|e| JsValue::from_str(&format!("Write header error: {}", e)))?;
@@ -311,6 +324,7 @@ pub fn wasm_encrypt_payload(payload_bytes: &[u8], params_json: &str) -> Result<J
 
     #[derive(serde::Serialize)]
     struct WasmEncResult {
+        #[serde(with = "serde_bytes")]
         encrypted_bytes: Vec<u8>,
         exported_shares: Vec<ExportedKeyShare>,
         author_signature_block: Option<DencSignatureBlock>,
@@ -423,7 +437,7 @@ pub fn wasm_decrypt_payload(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
     dek.copy_from_slice(&reconstructed_dek_vec);
     reconstructed_dek_vec.zeroize();
 
-    let mut decrypted_output = Vec::new();
+    let mut decrypted_output = Vec::with_capacity(total_cipher_payload as usize);
 
     decrypt_stream_chunks(
         &mut reader,
@@ -442,4 +456,100 @@ pub fn wasm_decrypt_payload(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
     recovered_shares.zeroize();
 
     Ok(decrypted_output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use denc_core::cipher::CipherSuite;
+
+    #[test]
+    fn test_preallocated_buffers_do_not_reallocate() {
+        let header_bytes = vec![0xAAu8; 128];
+        let header_digest = [0x11u8; 32];
+        let dek = [0x22u8; 32];
+        let base_nonce = generate_base_nonce();
+        let chunk_size = 1024;
+
+        for &payload_len in &[
+            0usize,
+            1,
+            17,
+            chunk_size,
+            chunk_size + 1,
+            chunk_size * 5 + 33,
+        ] {
+            let payload: Vec<u8> = (0..payload_len).map(|i| (i % 251) as u8).collect();
+            let expected_len =
+                expected_encrypted_container_len(header_bytes.len(), payload.len(), chunk_size);
+
+            let mut output_bytes = Vec::with_capacity(expected_len);
+            let initial_enc_ptr = output_bytes.as_ptr();
+            let initial_enc_cap = output_bytes.capacity();
+
+            output_bytes.write_all(&header_bytes).unwrap();
+            let mut input_cursor = Cursor::new(payload.as_slice());
+            encrypt_stream_chunks(
+                &mut input_cursor,
+                &mut output_bytes,
+                &dek,
+                &base_nonce,
+                CipherSuite::Aes256Gcm,
+                &header_digest,
+                payload.len() as u64,
+                chunk_size,
+                |_, _| {},
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(
+                output_bytes.len(),
+                expected_len,
+                "exact container size mismatch for payload_len={payload_len}"
+            );
+            assert_eq!(
+                output_bytes.capacity(),
+                initial_enc_cap,
+                "output_bytes capacity changed for payload_len={payload_len}"
+            );
+            assert_eq!(
+                output_bytes.as_ptr(),
+                initial_enc_ptr,
+                "output_bytes reallocated for payload_len={payload_len}"
+            );
+
+            let cipher_payload = &output_bytes[header_bytes.len()..];
+            let total_cipher_payload = cipher_payload.len() as u64;
+            let mut decrypted_output = Vec::with_capacity(total_cipher_payload as usize);
+            let initial_dec_ptr = decrypted_output.as_ptr();
+            let initial_dec_cap = decrypted_output.capacity();
+
+            let mut cipher_reader = BufReader::new(cipher_payload);
+            decrypt_stream_chunks(
+                &mut cipher_reader,
+                &mut decrypted_output,
+                &dek,
+                &base_nonce,
+                CipherSuite::Aes256Gcm,
+                &header_digest,
+                total_cipher_payload,
+                |_, _| {},
+                None,
+            )
+            .unwrap();
+
+            assert_eq!(decrypted_output, payload);
+            assert_eq!(
+                decrypted_output.capacity(),
+                initial_dec_cap,
+                "decrypted_output capacity changed for payload_len={payload_len}"
+            );
+            assert_eq!(
+                decrypted_output.as_ptr(),
+                initial_dec_ptr,
+                "decrypted_output reallocated for payload_len={payload_len}"
+            );
+        }
+    }
 }

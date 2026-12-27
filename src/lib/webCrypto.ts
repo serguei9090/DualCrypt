@@ -7,11 +7,11 @@ interface WasmDencModule {
     payload: Uint8Array,
     paramsJson: string,
   ) => {
-    encrypted_bytes: number[];
+    encrypted_bytes: Uint8Array;
     exported_shares: ExportedShare[];
     author_signature_block?: import("../types/container").DencSignatureBlock;
   };
-  wasm_decrypt_payload?: (dencBytes: Uint8Array, credsJson: string) => number[];
+  wasm_decrypt_payload?: (dencBytes: Uint8Array, credsJson: string) => Uint8Array;
   wasm_inspect_denc?: (bytes: Uint8Array) => import("../types/container").ContainerHeaderInfo;
   wasm_generate_pqc_keypair?: () => import("./tauri").PqcKeypair;
   wasm_generate_ml_dsa_keypair?: () => import("./tauri").PqcKeypair;
@@ -259,12 +259,17 @@ export async function executeWebEncryption(
         phase: "Finalized .denc Container",
       });
 
+      const encryptedBytes =
+        result.encrypted_bytes instanceof Uint8Array
+          ? result.encrypted_bytes
+          : new Uint8Array(result.encrypted_bytes);
+
       return {
         job_id: "wasm-job",
         bytes_encrypted: totalBytes,
         exported_shares: result.exported_shares || [],
         author_signature_block: result.author_signature_block,
-        encrypted_bytes: new Uint8Array(result.encrypted_bytes),
+        encrypted_bytes: encryptedBytes,
       };
     } catch (e) {
       console.warn("WASM execution failed, falling back to WebCrypto:", e);
@@ -478,7 +483,8 @@ export async function executeWebDecryption(
       );
 
       const decryptedVec = wasm.wasm_decrypt_payload(dencBytes, credsJson);
-      const decBytes = new Uint8Array(decryptedVec);
+      const decBytes =
+        decryptedVec instanceof Uint8Array ? decryptedVec : new Uint8Array(decryptedVec);
 
       onProgress({
         job_id: "wasm-dec-job",
