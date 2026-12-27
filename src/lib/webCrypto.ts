@@ -12,6 +12,11 @@ interface WasmDencModule {
     author_signature_block?: import("../types/container").DencSignatureBlock;
   };
   wasm_decrypt_payload?: (dencBytes: Uint8Array, credsJson: string) => number[];
+  wasm_verify_custodian_credential?: (
+    dencBytes: Uint8Array,
+    credJson: string,
+    currentTimestampUtc: number,
+  ) => boolean;
   wasm_inspect_denc?: (bytes: Uint8Array) => import("../types/container").ContainerHeaderInfo;
   wasm_generate_pqc_keypair?: () => import("./tauri").PqcKeypair;
   wasm_generate_ml_dsa_keypair?: () => import("./tauri").PqcKeypair;
@@ -716,6 +721,181 @@ export async function executeWebDecryption(
     console.error("WebCrypto real decryption failed:", e);
     throw new Error(`AEAD Decryption Failed: ${String(e)}`);
   }
+}
+
+/// Verify a single custodian credential in browser mode (WASM or WebCrypto fallback)
+export async function verifyWebCustodianCredential(
+  request: import("../types/ipc").VerifyCustodianRequest,
+): Promise<import("../types/ipc").VerifyCustodianResponse> {
+  const dencBytes = request.file_bytes;
+  if (!dencBytes || dencBytes.length < 12) {
+    throw new Error("No binary .denc file payload provided for verification.");
+  }
+
+  const magic = new TextDecoder().decode(dencBytes.subarray(0, 4));
+  if (magic !== "DENC") {
+    throw new Error(`Invalid container magic: "${magic}", expected "DENC"`);
+  }
+
+  const isJsonEnvelope = dencBytes.length >= 9 && dencBytes[8] === 123; /* '{' */
+  const nowUtc = Math.floor(Date.now() / 1000);
+  const cred = request.credential;
+
+  if (!isJsonEnvelope) {
+    const wasm = await getWasmModule();
+    if (wasm && typeof wasm.wasm_verify_custodian_credential === "function") {
+      const credJson = JSON.stringify({
+        custodian_id: cred.custodian_id,
+        passphrase: cred.passphrase,
+        share_data_json: cred.share_data_json,
+        pqc_private_key_base64: cred.pqc_private_key_base64,
+      });
+      wasm.wasm_verify_custodian_credential(dencBytes, credJson, nowUtc);
+      return { verified: true };
+    }
+  }
+
+  // WebCrypto JSON-envelope verification (matches executeWebEncryption fallback)
+  if (isJsonEnvelope) {
+    const view = new DataView(dencBytes.buffer, dencBytes.byteOffset, dencBytes.byteLength);
+    const headerLen = view.getUint32(4, true);
+    const headerBytes = dencBytes.subarray(8, 8 + headerLen);
+    const headerJson = JSON.parse(new TextDecoder().decode(headerBytes));
+
+    // 1. Check active timelocks
+    const timelocks = headerJson.manifest?.custodian_timelocks as
+      | Record<string, number>
+      | undefined;
+    if (timelocks) {
+      const unlockTime = timelocks[String(cred.custodian_id)];
+      if (typeof unlockTime === "number" && nowUtc < unlockTime) {
+        throw new Error(
+          `Custodian share ${cred.custodian_id} is time-locked until timestamp ${unlockTime} (current time: ${nowUtc})`,
+        );
+      }
+    }
+
+    // 2. Find matching custodian descriptor
+    const custodiansList = Array.isArray(headerJson.custodians) ? headerJson.custodians : [];
+    const desc = custodiansList.find(
+      (c: { id?: number; custodian_id?: number }) => (c.id ?? c.custodian_id) === cred.custodian_id,
+    );
+    if (!desc) {
+      throw new Error(`Custodian ${cred.custodian_id} not found in container header`);
+    }
+
+    const label = desc.label || `Custodian ${cred.custodian_id}`;
+    const isPassphrase = desc.type === 1 || desc.auth_type === "passphrase";
+    const isPqc = desc.type === 4 || desc.auth_type === "pqc" || desc.auth_type === "postquantum";
+
+    if (isPassphrase) {
+      if (!cred.passphrase) {
+        throw new Error(`Passphrase required for custodian ${label}`);
+      }
+      if (!desc.salt || !desc.encrypted_share || desc.encrypted_share.length <= 12) {
+        throw new Error(`Invalid passphrase for custodian ${label}`);
+      }
+      try {
+        const saltBytes = new Uint8Array(desc.salt);
+        const encBytes = new Uint8Array(desc.encrypted_share);
+        const nonce = encBytes.subarray(0, 12);
+        const encCiphertext = encBytes.subarray(12);
+
+        const pwBytes = new TextEncoder().encode(cred.passphrase);
+        const baseKey = await crypto.subtle.importKey(
+          "raw",
+          pwBytes as unknown as BufferSource,
+          "PBKDF2",
+          false,
+          ["deriveKey"],
+        );
+        const derivedKey = await crypto.subtle.deriveKey(
+          {
+            name: "PBKDF2",
+            salt: saltBytes as unknown as BufferSource,
+            iterations: 10000,
+            hash: "SHA-256",
+          },
+          baseKey,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["decrypt"],
+        );
+        const decryptedShareBuf = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: nonce as unknown as BufferSource },
+          derivedKey,
+          encCiphertext as unknown as BufferSource,
+        );
+        const shareJson = new TextDecoder().decode(decryptedShareBuf);
+        const parsedShare = JSON.parse(shareJson);
+        if (
+          typeof parsedShare.id !== "number" ||
+          !Array.isArray(parsedShare.data) ||
+          parsedShare.data.length === 0
+        ) {
+          throw new Error("Invalid decrypted share payload");
+        }
+        return { verified: true };
+      } catch {
+        throw new Error(`Invalid passphrase for custodian ${label}`);
+      }
+    }
+
+    if (isPqc) {
+      const privB64 = cred.pqc_private_key_base64?.trim();
+      if (!privB64) {
+        throw new Error(`ML-KEM Private Key required for custodian ${label}`);
+      }
+      try {
+        const decoded = atob(privB64);
+        const parsed = JSON.parse(decoded);
+        const shareObj = parsed.share ?? parsed;
+        if (
+          typeof shareObj?.id !== "number" ||
+          !Array.isArray(shareObj?.data) ||
+          shareObj.data.length === 0
+        ) {
+          throw new Error("Invalid ML-KEM key payload");
+        }
+        if (shareObj.id !== cred.custodian_id) {
+          throw new Error(`Invalid ML-KEM Private Key for custodian ${label}`);
+        }
+        return { verified: true };
+      } catch {
+        throw new Error(`ML-KEM decapsulation failed for custodian ${label}`);
+      }
+    }
+
+    // KeyFile / OTP share
+    if (!cred.share_data_json) {
+      throw new Error(`Key share file required for custodian ${label}`);
+    }
+    try {
+      const parsed = JSON.parse(cred.share_data_json);
+      if (
+        typeof parsed.id !== "number" ||
+        !Array.isArray(parsed.data) ||
+        parsed.data.length === 0
+      ) {
+        throw new Error(`Invalid key share file format for custodian ${label}`);
+      }
+      if (parsed.id !== cred.custodian_id) {
+        throw new Error(
+          `Key share belongs to custodian ${parsed.id}, expected ${cred.custodian_id}`,
+        );
+      }
+      return { verified: true };
+    } catch (e) {
+      if (e instanceof Error && e.message.includes("belongs to custodian")) {
+        throw e;
+      }
+      throw new Error(`Invalid key share file for custodian ${label}`);
+    }
+  }
+
+  throw new Error(
+    "WebAssembly crypto engine is required to verify native binary .denc containers in browser mode.",
+  );
 }
 
 /// Inspect real .denc container header in browser mode

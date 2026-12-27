@@ -443,3 +443,51 @@ pub fn wasm_decrypt_payload(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
 
     Ok(decrypted_output)
 }
+
+#[derive(serde::Deserialize)]
+struct WasmCredentialPayload {
+    custodian_id: u8,
+    passphrase: Option<String>,
+    share_data_json: Option<String>,
+    direct_share: Option<SecretShare>,
+    pqc_private_key_base64: Option<String>,
+}
+
+#[wasm_bindgen]
+pub fn wasm_verify_custodian_credential(
+    denc_bytes: &[u8],
+    cred_json: &str,
+    current_timestamp_utc: f64,
+) -> Result<bool, JsValue> {
+    let payload: WasmCredentialPayload = serde_json::from_str(cred_json)
+        .map_err(|e| JsValue::from_str(&format!("Invalid credential JSON: {}", e)))?;
+
+    let direct_share = if let Some(share) = payload.direct_share {
+        Some(share)
+    } else if let Some(json_str) = payload.share_data_json {
+        let share: SecretShare = serde_json::from_str(&json_str)
+            .map_err(|e| JsValue::from_str(&format!("Invalid key share file format: {}", e)))?;
+        Some(share)
+    } else {
+        None
+    };
+
+    let credential = CustodianCredential {
+        custodian_id: payload.custodian_id,
+        passphrase: payload.passphrase,
+        direct_share,
+        pqc_private_key_base64: payload.pqc_private_key_base64,
+    };
+
+    let mut reader = BufReader::new(denc_bytes);
+    let ts = if current_timestamp_utc > 0.0 {
+        current_timestamp_utc as u64
+    } else {
+        0
+    };
+
+    denc_core::verify_custodian_credential_from_reader(&mut reader, &credential, ts)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    Ok(true)
+}

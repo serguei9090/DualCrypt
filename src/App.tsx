@@ -10,7 +10,7 @@ import {
   Unlock,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AirGapDesktopModal } from "./components/airgap/AirGapDesktopModal";
 import { EnrollmentQrModal } from "./components/airgap/EnrollmentQrModal";
 import {
@@ -30,7 +30,8 @@ import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
 import { useCryptoJob } from "./hooks/useCryptoJob";
-import { useQuorumState } from "./hooks/useQuorumState";
+import { type CredentialSubmitPayload, useQuorumState } from "./hooks/useQuorumState";
+import { mapDecryptionError } from "./lib/errorMapper";
 import { logAuditEvent } from "./lib/historyStore";
 import {
   checkPathCollision,
@@ -90,8 +91,9 @@ export const App: React.FC = () => {
   // Inspected Header State (Decrypt mode)
   const [containerMetadata, setContainerMetadata] = useState<ContainerHeaderInfo | null>(null);
 
-  // Raw file object for browser web mode
+  // Raw file object & cached bytes for browser web mode
   const [rawFile, setRawFile] = useState<File | null>(null);
+  const [decryptFileBytes, setDecryptFileBytes] = useState<Uint8Array | undefined>(undefined);
 
   // Completed State
   const [completionData, setCompletionData] = useState<{
@@ -154,6 +156,7 @@ export const App: React.FC = () => {
         if (fileObj) {
           fileBytes = new Uint8Array(await fileObj.arrayBuffer());
         }
+        setDecryptFileBytes(fileBytes);
         const meta = await inspectDencFile(path, fileBytes);
         setContainerMetadata(meta);
         quorum.setFromHeaderCustodians(
@@ -313,21 +316,25 @@ export const App: React.FC = () => {
     try {
       job.startJob("decrypt-job");
 
-      let fileBytes: Uint8Array | undefined;
-      if (!isTauriEnvironment() && rawFile) {
+      let fileBytes: Uint8Array | undefined = decryptFileBytes;
+      if (!isTauriEnvironment() && !fileBytes && rawFile) {
         fileBytes = new Uint8Array(await rawFile.arrayBuffer());
       }
+
+      const verifiedCredentials = quorum.custodians
+        .filter((c) => c.isVerified)
+        .map((c) => ({
+          custodian_id: c.custodianId,
+          passphrase: c.passphrase,
+          share_data_json: c.shareDataJson,
+          pqc_private_key_base64: c.pqcPrivateKeyBase64,
+        }));
 
       const res = await executeDecryption(
         {
           input_path: filePath,
           output_path: targetOutputPath,
-          credentials: quorum.custodians.map((c) => ({
-            custodian_id: c.custodianId,
-            passphrase: c.passphrase,
-            share_data_json: c.shareDataJson,
-            pqc_private_key_base64: c.pqcPrivateKeyBase64,
-          })),
+          credentials: verifiedCredentials,
           file_bytes: fileBytes,
         },
         job.updateProgress,
@@ -474,10 +481,29 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDecryptCredentialSubmit = useCallback(
+    async (data: CredentialSubmitPayload): Promise<boolean> => {
+      if (!filePath) return false;
+      job.setError(null);
+      return await quorum.verifyAndSubmitCredential(data, {
+        inputPath: filePath,
+        fileBytes: decryptFileBytes,
+      });
+    },
+    [filePath, decryptFileBytes, job, quorum],
+  );
+
+  const mappedError = useMemo(() => {
+    if (!job.error) return null;
+    return mapDecryptionError(job.error, quorum.custodians);
+  }, [job.error, quorum.custodians]);
+
   const handleReset = () => {
     setFilePath(null);
     setFileName(null);
     setFileSize(null);
+    setRawFile(null);
+    setDecryptFileBytes(undefined);
     setContainerMetadata(null);
     setCompletionData(null);
     quorum.resetVerification();
@@ -502,18 +528,56 @@ export const App: React.FC = () => {
       />
 
       <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
-        {/* Error Alert */}
-        {job.error && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
-            <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
-            <div className="flex-1 font-mono">{job.error}</div>
-            <button
-              type="button"
-              onClick={() => job.setError(null)}
-              className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
-            >
-              Dismiss
-            </button>
+        {/* Actionable Error Alert */}
+        {job.error && mappedError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-500/40 bg-rose-950/35 p-4 text-xs text-rose-200 backdrop-blur-md space-y-3"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="flex-1 space-y-1 min-w-0">
+                <p className="text-sm font-semibold text-rose-100">{mappedError.title}</p>
+                <p className="text-xs text-rose-200/90 leading-relaxed">{mappedError.message}</p>
+                <p className="text-[11px] text-rose-300/80 leading-relaxed">
+                  {mappedError.guidance}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-rose-500/20">
+              {activeTab === "decrypt" && containerMetadata && quorum.isQuorumMet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    job.setError(null);
+                    handleStartDecryption();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 px-3 py-1.5 text-xs font-semibold text-rose-100 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-400 focus-visible:outline-none"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Retry Decryption</span>
+                </button>
+              )}
+              {activeTab === "decrypt" && containerMetadata && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    quorum.resetVerification();
+                    job.setError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-slate-500 focus-visible:outline-none"
+                >
+                  Reset All
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => job.setError(null)}
+                className="rounded-lg px-3 py-1.5 text-xs font-medium text-rose-300 hover:text-rose-100 hover:bg-rose-950/60 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -597,6 +661,7 @@ export const App: React.FC = () => {
                         custodians={quorum.custodians}
                         mode="encrypt_setup"
                         onCredentialSubmit={quorum.handleCredentialSubmit}
+                        onClearCustodian={quorum.clearCustodian}
                         onUpdateSetup={quorum.handleUpdateSetup}
                       />
                     </div>
@@ -854,7 +919,10 @@ export const App: React.FC = () => {
                       <CustodianGrid
                         custodians={quorum.custodians}
                         mode="decrypt_unlock"
-                        onCredentialSubmit={quorum.handleCredentialSubmit}
+                        highlightedCustodianId={mappedError?.affectedCustodianId ?? null}
+                        onCredentialSubmit={handleDecryptCredentialSubmit}
+                        onClearCustodian={quorum.clearCustodian}
+                        onClearError={quorum.clearCustodianError}
                         onAirGapClick={(id) => {
                           const c = containerMetadata?.custodians.find(
                             (x) => x.custodian_id === id,
@@ -873,7 +941,7 @@ export const App: React.FC = () => {
                         containerMetadata={containerMetadata}
                         fileName={fileName || "Container"}
                         onResponseReceived={(resp) => {
-                          quorum.handleCredentialSubmit({
+                          void handleDecryptCredentialSubmit({
                             custodianId: resp.custodianId,
                             passphrase: resp.passphrase,
                             keyFileContent: resp.shareDataJson,

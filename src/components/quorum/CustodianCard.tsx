@@ -1,5 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  AlertCircle,
   AlertTriangle,
   Atom,
   Calendar,
@@ -10,6 +11,7 @@ import {
   EyeOff,
   FileKey,
   KeyRound,
+  Loader2,
   Lock,
   RefreshCw,
   Shield,
@@ -18,7 +20,7 @@ import {
   Zap,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   isTauriEnvironment,
   listHardwareTokens,
@@ -36,6 +38,9 @@ interface CustodianCardProps {
   label: string;
   authType: AuthMethod;
   isVerified: boolean;
+  isVerifying?: boolean;
+  verificationError?: string | null;
+  isHighlighted?: boolean;
   mode: "encrypt_setup" | "decrypt_unlock";
   timelockNotBeforeUtc?: number;
   onCredentialSubmit: (data: {
@@ -46,7 +51,9 @@ interface CustodianCardProps {
     publicKeyBase64?: string;
     authType: AuthMethod;
     label?: string;
-  }) => void;
+  }) => boolean | Promise<boolean>;
+  onClearCustodian?: (custodianId: number) => void;
+  onClearError?: (custodianId: number) => void;
   onUpdateSetup?: (data: {
     label: string;
     authType: AuthMethod;
@@ -62,12 +69,18 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   label,
   authType,
   isVerified,
+  isVerifying = false,
+  verificationError = null,
+  isHighlighted = false,
   mode,
   timelockNotBeforeUtc,
   onCredentialSubmit,
+  onClearCustodian,
+  onClearError,
   onUpdateSetup,
   onAirGapClick,
 }) => {
+  const passphraseInputRef = useRef<HTMLInputElement>(null);
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
     authType === ("postquantum" as unknown) ? "pqc" : authType,
   );
@@ -447,20 +460,23 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     }
   };
 
-  const handlePqcPrivateDecryptSubmit = () => {
-    if (!pqcPrivateKey.trim()) {
-      setPqcError("Please paste or upload your ML-KEM Private Key.");
+  const handlePqcPrivateDecryptSubmit = async () => {
+    if (!pqcPrivateKey.trim() || isVerifying) {
+      if (!pqcPrivateKey.trim()) {
+        setPqcError("Please paste or upload your ML-KEM Private Key.");
+      }
       return;
     }
-    onCredentialSubmit({
+    setPqcError(null);
+    await onCredentialSubmit({
       custodianId,
       pqcPrivateKeyBase64: pqcPrivateKey.trim(),
       authType: "pqc",
     });
   };
 
-  const handlePassphraseSubmit = () => {
-    if (!passphrase) return;
+  const handlePassphraseSubmit = async () => {
+    if (!passphrase || isVerifying) return;
     if (mode === "encrypt_setup") {
       onUpdateSetup?.({ label: currentLabel, authType: selectedMethod, passphrase });
       onCredentialSubmit({
@@ -470,7 +486,12 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
         label: currentLabel,
       });
     } else {
-      onCredentialSubmit({ custodianId, passphrase, authType: "passphrase" });
+      const ok = await onCredentialSubmit({ custodianId, passphrase, authType: "passphrase" });
+      if (ok === false) {
+        requestAnimationFrame(() => {
+          passphraseInputRef.current?.focus();
+        });
+      }
     }
   };
 
@@ -478,9 +499,13 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     <div
       className={cn(
         "relative rounded-2xl border p-5 transition-all duration-300 backdrop-blur-md",
-        isVerified
-          ? "border-emerald-500/50 bg-slate-900/90 shadow-[0_0_25px_rgba(16,185,129,0.15)]"
-          : "border-slate-800 bg-slate-900/60 hover:border-slate-700",
+        isHighlighted
+          ? "border-rose-500/70 bg-slate-900/90 shadow-[0_0_28px_rgba(244,63,94,0.18)] ring-1 ring-rose-500/40"
+          : isVerified
+            ? "border-emerald-500/50 bg-slate-900/90 shadow-[0_0_25px_rgba(16,185,129,0.15)]"
+            : verificationError
+              ? "border-rose-500/45 bg-slate-900/80 shadow-[0_0_25px_rgba(244,63,94,0.08)]"
+              : "border-slate-800 bg-slate-900/60 hover:border-slate-700",
       )}
     >
       <div className="flex items-center justify-between mb-4 border-b border-slate-800/80 pb-3">
@@ -622,13 +647,28 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 </div>
               )}
 
+              {/* Inline Verification Error Box */}
+              {verificationError && (
+                <div
+                  role="alert"
+                  className="rounded-lg bg-rose-950/40 border border-rose-500/35 px-3 py-2 flex items-start gap-2"
+                >
+                  <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                  <p className="text-xs text-rose-300 leading-relaxed">{verificationError}</p>
+                </div>
+              )}
+
               {/* 1. Passphrase Input */}
               {(selectedMethod === "passphrase" ||
                 (mode === "decrypt_unlock" && authType === "passphrase")) && (
                 <div className="space-y-2">
                   <div className="relative">
                     <input
+                      ref={passphraseInputRef}
                       type={showPassword ? "text" : "password"}
+                      aria-invalid={!!verificationError}
+                      aria-label={`${label} passphrase`}
+                      disabled={isVerifying}
                       placeholder={
                         mode === "encrypt_setup"
                           ? "Set custodian passphrase..."
@@ -637,6 +677,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       value={passphrase}
                       onChange={(e) => {
                         setPassphrase(e.target.value);
+                        if (verificationError) {
+                          onClearError?.(custodianId);
+                        }
                         if (mode === "encrypt_setup") {
                           onUpdateSetup?.({
                             label: currentLabel,
@@ -646,10 +689,16 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         }
                       }}
                       onKeyDown={(e) => e.key === "Enter" && handlePassphraseSubmit()}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
+                      className={cn(
+                        "w-full rounded-xl border bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus-visible:ring-2 focus-visible:outline-none font-mono transition-colors disabled:opacity-60",
+                        verificationError
+                          ? "border-rose-500/60 focus:border-rose-400 focus-visible:ring-rose-500/30"
+                          : "border-slate-800 focus:border-cyan-500 focus-visible:ring-cyan-500",
+                      )}
                     />
                     <button
                       type="button"
+                      aria-label="Toggle passphrase visibility"
                       onClick={() => setShowPassword(!showPassword)}
                       className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                     >
@@ -659,13 +708,20 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
 
                   <button
                     type="button"
-                    disabled={!passphrase}
+                    disabled={!passphrase || isVerifying}
                     onClick={handlePassphraseSubmit}
-                    className="w-full rounded-xl bg-cyan-600/90 hover:bg-cyan-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-600/90 hover:bg-cyan-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                   >
-                    {mode === "encrypt_setup"
-                      ? "Lock & Confirm Credential"
-                      : "Submit Custodian Share"}
+                    {isVerifying ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Verifying Share...</span>
+                      </>
+                    ) : mode === "encrypt_setup" ? (
+                      "Lock & Confirm Credential"
+                    ) : (
+                      "Submit Custodian Share"
+                    )}
                   </button>
                 </div>
               )}
@@ -703,11 +759,21 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       {!isPinProtectedKey ? (
                         <button
                           type="button"
+                          disabled={isVerifying}
                           onClick={handlePickKeyFile}
-                          className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 py-3 text-xs text-slate-300 hover:border-cyan-500 hover:text-cyan-400 transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                          className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 py-3 text-xs text-slate-300 hover:border-cyan-500 hover:text-cyan-400 transition-colors cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                         >
-                          <FileKey className="h-4 w-4" />
-                          {keyFileName ? keyFileName : "Select .dkey Share File"}
+                          {isVerifying ? (
+                            <>
+                              <Loader2 className="h-4 w-4 animate-spin text-cyan-400" />
+                              <span>Verifying Share...</span>
+                            </>
+                          ) : (
+                            <>
+                              <FileKey className="h-4 w-4" />
+                              {keyFileName ? keyFileName : "Select .dkey Share File"}
+                            </>
+                          )}
                         </button>
                       ) : (
                         <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3.5 space-y-2">
@@ -966,11 +1032,15 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                             />
                             <button
                               type="button"
-                              disabled={!pqcPrivateKey.trim()}
+                              disabled={!pqcPrivateKey.trim() || isVerifying}
                               onClick={handlePqcPrivateDecryptSubmit}
-                              className="rounded-xl bg-purple-600 hover:bg-purple-500 px-3 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 px-3 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none"
                             >
-                              Verify
+                              {isVerifying ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                "Verify"
+                              )}
                             </button>
                           </div>
                         </div>
@@ -1123,9 +1193,33 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
           )}
         </div>
       ) : (
-        <div className="rounded-xl bg-emerald-950/20 border border-emerald-800/30 p-3 text-center text-xs text-emerald-300 font-mono flex items-center justify-center gap-2">
-          <Shield className="h-4 w-4 text-emerald-400" />
-          <span>Share Bound & Memory-Locked in RAM</span>
+        <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/30 px-3.5 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Shield className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span className="text-xs font-medium text-emerald-300 font-mono truncate">
+              Share Bound &amp; Memory-Locked in RAM
+            </span>
+          </div>
+          {onClearCustodian && (
+            <button
+              type="button"
+              onClick={() => {
+                setPassphrase("");
+                setKeyFileName(null);
+                setKeyFilePath(null);
+                setRawKeyFileContent(null);
+                setIsPinProtectedKey(false);
+                setKeyFilePin("");
+                setPinError(null);
+                setPqcPrivateKey("");
+                setPqcError(null);
+                onClearCustodian(custodianId);
+              }}
+              className="shrink-0 px-2.5 py-1 rounded-md text-xs font-medium text-emerald-300 bg-emerald-950/50 border border-emerald-500/30 hover:border-emerald-400/60 hover:bg-emerald-900/40 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-emerald-400 focus-visible:outline-none"
+            >
+              Change
+            </button>
+          )}
         </div>
       )}
     </div>
