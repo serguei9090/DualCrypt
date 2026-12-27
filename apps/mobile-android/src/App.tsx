@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BiometricGate } from "./components/BiometricGate";
 import { DecryptScanner } from "./components/DecryptScanner";
 import { EnrollScanner } from "./components/EnrollScanner";
+import { IconButton } from "./components/ui/IconButton";
 import { VaultView } from "./components/VaultView";
 import {
   type AuthConfig,
@@ -133,8 +134,8 @@ export const App: React.FC = () => {
 
           <div className="flex items-center gap-2">
             {/* Help / Air-Gap Isolation Info */}
-            <button
-              type="button"
+            <IconButton
+              ariaLabel="Air-Gap Security & Architecture Info"
               onClick={() => setShowAirGapInfo(true)}
               className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                 theme === "dark"
@@ -144,11 +145,11 @@ export const App: React.FC = () => {
               title="Air-Gap Security & Architecture Info"
             >
               <HelpCircle className="w-3.5 h-3.5" />
-            </button>
+            </IconButton>
 
             {/* Theme Switcher */}
-            <button
-              type="button"
+            <IconButton
+              ariaLabel={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
               onClick={toggleTheme}
               className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                 theme === "dark"
@@ -162,11 +163,11 @@ export const App: React.FC = () => {
               ) : (
                 <Moon className="w-3.5 h-3.5" />
               )}
-            </button>
+            </IconButton>
 
             {isUnlocked && (
-              <button
-                type="button"
+              <IconButton
+                ariaLabel="Lock Authenticator"
                 onClick={handleLock}
                 className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                   theme === "dark"
@@ -176,7 +177,7 @@ export const App: React.FC = () => {
                 title="Lock Authenticator"
               >
                 <Lock className="w-3.5 h-3.5" />
-              </button>
+              </IconButton>
             )}
           </div>
         </header>
@@ -202,13 +203,13 @@ export const App: React.FC = () => {
                     <div className="text-[10px] text-slate-400">v0.5.5 • Air-Gapped Enclave</div>
                   </div>
                 </div>
-                <button
-                  type="button"
+                <IconButton
+                  ariaLabel="Close dialog"
                   onClick={() => setShowAirGapInfo(false)}
                   className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                 >
                   <X className="w-4 h-4" />
-                </button>
+                </IconButton>
               </div>
 
               {/* Tab Navigation */}
@@ -285,14 +286,14 @@ export const App: React.FC = () => {
                           <span>Email Serguei</span>
                         </a>
 
-                        <button
-                          type="button"
+                        <IconButton
+                          ariaLabel={copiedEmail ? "Support email copied" : "Copy support email"}
                           onClick={() => {
                             navigator.clipboard.writeText("serguei@aiopsforge.com");
                             setCopiedEmail(true);
                             setTimeout(() => setCopiedEmail(false), 2000);
                           }}
-                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all cursor-pointer"
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                           title="Copy email"
                         >
                           {copiedEmail ? (
@@ -300,7 +301,7 @@ export const App: React.FC = () => {
                           ) : (
                             <Copy className="w-3.5 h-3.5" />
                           )}
-                        </button>
+                        </IconButton>
                       </div>
 
                       <a

@@ -21,6 +21,7 @@ import {
   getAuditHistory,
 } from "../../lib/historyStore";
 import { cn } from "../../lib/utils";
+import { FormField } from "../ui/FormField";
 
 export const AuditHistoryView: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>(() => getAuditHistory());
@@ -181,16 +182,24 @@ export const AuditHistoryView: React.FC = () => {
       {/* Filter and Search Bar */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 backdrop-blur-md flex flex-col sm:flex-row items-center justify-between gap-3">
         {/* Search */}
-        <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-          <input
-            type="text"
-            placeholder="Search filename, author, cipher..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none transition-colors"
-          />
-        </div>
+        <FormField label="Search audit history" srOnly className="relative w-full sm:w-80">
+          {(fieldId) => (
+            <>
+              <Search
+                className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                aria-hidden="true"
+              />
+              <input
+                id={fieldId}
+                type="text"
+                placeholder="Search filename, author, cipher..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none transition-colors"
+              />
+            </>
+          )}
+        </FormField>
 
         {/* Filter Pills */}
         <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 w-full sm:w-auto">

@@ -1,6 +1,7 @@
 import { Cpu, Lock, Settings, Shield } from "lucide-react";
 import type React from "react";
 import { cn } from "../../lib/utils";
+import { IconButton } from "../ui/IconButton";
 import type { ActiveTab } from "./TabNav";
 
 interface HeaderProps {
@@ -43,11 +44,11 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
           </div>
 
           {onTabChange && (
-            <button
-              type="button"
+            <IconButton
+              ariaLabel="Settings, SMTP & Defaults"
               onClick={() => onTabChange("settings")}
               className={cn(
-                "flex items-center justify-center p-2 rounded-lg border transition-all cursor-pointer",
+                "flex items-center justify-center p-2 rounded-lg border transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none",
                 activeTab === "settings"
                   ? "border-purple-500/50 bg-purple-500/20 text-purple-300 shadow-[0_0_15px_rgba(168,85,247,0.35)]"
                   : "border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:border-slate-700 hover:bg-slate-800",
@@ -60,7 +61,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
                   activeTab === "settings" && "text-purple-300",
                 )}
               />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>

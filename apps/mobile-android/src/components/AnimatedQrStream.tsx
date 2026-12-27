@@ -2,6 +2,7 @@ import { Pause, Play, Sliders } from "lucide-react";
 import QRCode from "qrcode";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
+import { FormField } from "./ui/FormField";
 
 interface AnimatedQrStreamProps {
   frames: string[];
@@ -91,18 +92,27 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
             )}
           </button>
 
-          <div className="flex items-center gap-1.5">
-            <Sliders className="w-3 h-3 text-slate-500" />
-            <input
-              type="range"
-              min="3"
-              max="12"
-              step="1"
-              value={fps}
-              onChange={(e) => setFps(parseInt(e.target.value, 10))}
-              className="w-20 accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-            />
-          </div>
+          <FormField
+            label="QR stream frame rate (FPS)"
+            srOnly
+            className="flex items-center gap-1.5"
+          >
+            {(fieldId) => (
+              <>
+                <Sliders className="w-3 h-3 text-slate-500" aria-hidden="true" />
+                <input
+                  id={fieldId}
+                  type="range"
+                  min="3"
+                  max="12"
+                  step="1"
+                  value={fps}
+                  onChange={(e) => setFps(parseInt(e.target.value, 10))}
+                  className="w-20 accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded-lg focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                />
+              </>
+            )}
+          </FormField>
         </div>
       </div>
     </div>

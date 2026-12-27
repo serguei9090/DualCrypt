@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
+import { IconButton } from "../../ui/IconButton";
 
 export const AboutPanel: React.FC = () => {
   const [copiedEmail, setCopiedEmail] = useState(false);
@@ -173,8 +174,8 @@ export const AboutPanel: React.FC = () => {
                 <span>Send Email</span>
               </a>
 
-              <button
-                type="button"
+              <IconButton
+                ariaLabel={copiedEmail ? "Support email copied" : "Copy support email to clipboard"}
                 onClick={handleCopyEmail}
                 className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                 title="Copy email to clipboard"
@@ -184,7 +185,7 @@ export const AboutPanel: React.FC = () => {
                 ) : (
                   <Copy className="h-4 w-4" />
                 )}
-              </button>
+              </IconButton>
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ import {
   saveSmtpConfig,
   testSmtpConnection,
 } from "../../../lib/tauri";
+import { FormField } from "../../ui/FormField";
 
 export const SmtpPanel: React.FC = () => {
   const [smtp, setSmtp] = useState<SmtpConfig>({
@@ -76,12 +77,8 @@ export const SmtpPanel: React.FC = () => {
 
       <form onSubmit={handleSaveSmtp} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2 space-y-1.5">
-            <label htmlFor="smtp-host-input" className="text-xs font-semibold text-slate-300">
-              SMTP Relay Host
-            </label>
+          <FormField label="SMTP Relay Host" className="sm:col-span-2">
             <input
-              id="smtp-host-input"
               type="text"
               required
               value={smtp.host}
@@ -89,14 +86,10 @@ export const SmtpPanel: React.FC = () => {
               placeholder="e.g. smtp.office365.com or mail.org.com"
               className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
             />
-          </div>
+          </FormField>
 
-          <div className="space-y-1.5">
-            <label htmlFor="smtp-port-input" className="text-xs font-semibold text-slate-300">
-              Port
-            </label>
+          <FormField label="Port">
             <input
-              id="smtp-port-input"
               type="number"
               required
               value={smtp.port}
@@ -106,16 +99,12 @@ export const SmtpPanel: React.FC = () => {
               placeholder="587"
               className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
             />
-          </div>
+          </FormField>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label htmlFor="smtp-security-select" className="text-xs font-semibold text-slate-300">
-              Security Protocol
-            </label>
+          <FormField label="Security Protocol">
             <select
-              id="smtp-security-select"
               value={smtp.security}
               onChange={(e) =>
                 setSmtp({
@@ -129,14 +118,10 @@ export const SmtpPanel: React.FC = () => {
               <option value="tls">Direct TLS / SSL (Port 465)</option>
               <option value="none">Plain / Internal Relay (Insecure)</option>
             </select>
-          </div>
+          </FormField>
 
-          <div className="space-y-1.5">
-            <label htmlFor="smtp-fromname-input" className="text-xs font-semibold text-slate-300">
-              Sender Name
-            </label>
+          <FormField label="Sender Name">
             <input
-              id="smtp-fromname-input"
               type="text"
               required
               value={smtp.from_name}
@@ -144,16 +129,12 @@ export const SmtpPanel: React.FC = () => {
               placeholder="DualCrypt Security"
               className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
             />
-          </div>
+          </FormField>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label htmlFor="smtp-fromemail-input" className="text-xs font-semibold text-slate-300">
-              From Email Address
-            </label>
+          <FormField label="From Email Address">
             <input
-              id="smtp-fromemail-input"
               type="email"
               required
               value={smtp.from_email}
@@ -161,36 +142,28 @@ export const SmtpPanel: React.FC = () => {
               placeholder="security-keys@company.com"
               className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
             />
-          </div>
+          </FormField>
 
-          <div className="space-y-1.5">
-            <label htmlFor="smtp-username-input" className="text-xs font-semibold text-slate-300">
-              SMTP Username / Login
-            </label>
+          <FormField label="SMTP Username / Login">
             <input
-              id="smtp-username-input"
               type="text"
               value={smtp.username}
               onChange={(e) => setSmtp({ ...smtp, username: e.target.value })}
               placeholder="relay-user or API key"
               className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
             />
-          </div>
+          </FormField>
         </div>
 
-        <div className="space-y-1.5">
-          <label htmlFor="smtp-password-input" className="text-xs font-semibold text-slate-300">
-            SMTP Password / API Token
-          </label>
+        <FormField label="SMTP Password / API Token">
           <input
-            id="smtp-password-input"
             type="password"
             value={smtp.password || ""}
             onChange={(e) => setSmtp({ ...smtp, password: e.target.value })}
             placeholder="••••••••••••••••••••••••"
             className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
           />
-        </div>
+        </FormField>
 
         <div className="flex items-center justify-between pt-2">
           <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -222,13 +195,15 @@ export const SmtpPanel: React.FC = () => {
           <span>Verify SMTP Dispatch Pipeline</span>
         </div>
         <div className="flex gap-2">
-          <input
-            type="email"
-            value={testRecipient}
-            onChange={(e) => setTestRecipient(e.target.value)}
-            placeholder="recipient@enterprise.com"
-            className="flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
-          />
+          <FormField label="Test recipient email address" srOnly className="flex-1">
+            <input
+              type="email"
+              value={testRecipient}
+              onChange={(e) => setTestRecipient(e.target.value)}
+              placeholder="recipient@enterprise.com"
+              className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
+            />
+          </FormField>
           <button
             type="button"
             onClick={handleTestConnection}

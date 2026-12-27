@@ -6,6 +6,7 @@ import {
   performHardwareTokenChallenge,
   type YubiKeyDevice,
 } from "../../../lib/tauri";
+import { IconButton } from "../../ui/IconButton";
 
 export const HardwarePanel: React.FC = () => {
   const [tokens, setTokens] = useState<YubiKeyDevice[]>([]);
@@ -54,15 +55,15 @@ export const HardwarePanel: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
+        <IconButton
+          ariaLabel="Scan connected hardware tokens"
           onClick={handleRefreshTokens}
           disabled={isRefreshingTokens}
           className="p-2 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
           title="Scan connected tokens"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingTokens ? "animate-spin" : ""}`} />
-        </button>
+        </IconButton>
       </div>
 
       {/* Connected Hardware Device List */}

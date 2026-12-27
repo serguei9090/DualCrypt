@@ -31,6 +31,8 @@ import {
   sendCustodianKeyEmail,
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
+import { FormField } from "../ui/FormField";
+import { IconButton } from "../ui/IconButton";
 
 export const KeyEscrowView: React.FC = () => {
   // 1. Keypair Generator State
@@ -404,46 +406,50 @@ export const KeyEscrowView: React.FC = () => {
           </p>
 
           <div className="space-y-3">
-            <div className="space-y-1">
-              <label htmlFor="pqc-custodian-label" className="text-xs font-semibold text-slate-300">
-                {keyAlgo === "ml-dsa"
+            <FormField
+              label={
+                keyAlgo === "ml-dsa"
                   ? "Author / Officer Identity Label"
-                  : "Custodian Identity / Label"}
-              </label>
+                  : "Custodian Identity / Label"
+              }
+              className="space-y-1"
+            >
               <input
-                id="pqc-custodian-label"
                 type="text"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="e.g. Alice - Chief Financial Officer"
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-purple-500 focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none"
               />
-            </div>
+            </FormField>
 
             {/* Optional PIN Protection */}
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2">
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
-                  <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-                  <span>Protect Private Key with PIN</span>
-                </span>
+              <FormField
+                label="Protect Private Key with PIN"
+                layout="between"
+                labelIcon={<KeyRound className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />}
+                labelClassName="font-medium text-slate-300"
+              >
                 <input
                   type="checkbox"
                   checked={enablePin}
                   onChange={(e) => setEnablePin(e.target.checked)}
                   className="h-4 w-4 rounded accent-purple-600 cursor-pointer"
                 />
-              </label>
+              </FormField>
 
               {enablePin && (
                 <div className="pt-1">
-                  <input
-                    type="password"
-                    value={pinCode}
-                    onChange={(e) => setPinCode(e.target.value)}
-                    placeholder="Set 4-12 digit PIN or passphrase..."
-                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none"
-                  />
+                  <FormField label="Private key protection PIN" srOnly>
+                    <input
+                      type="password"
+                      value={pinCode}
+                      onChange={(e) => setPinCode(e.target.value)}
+                      placeholder="Set 4-12 digit PIN or passphrase..."
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none"
+                    />
+                  </FormField>
                   <p className="text-[10px] text-slate-500 mt-1">
                     Protects the private key file with Argon2id + AES-256-GCM.
                   </p>
@@ -651,26 +657,32 @@ export const KeyEscrowView: React.FC = () => {
               {/* In-Memory PIN Test */}
               {inspectorResult.isPinProtected && (
                 <div className="pt-2 border-t border-slate-800 space-y-2">
-                  <span className="text-[11px] font-semibold text-slate-300">
-                    Test Unlock PIN in Memory:
-                  </span>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={testPin}
-                      onChange={(e) => setTestPin(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleTestPinUnlock()}
-                      placeholder="Enter PIN to test..."
-                      className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleTestPinUnlock}
-                      className="rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-bold text-white transition-colors cursor-pointer"
-                    >
-                      Test
-                    </button>
-                  </div>
+                  <FormField
+                    label="Test Unlock PIN in Memory:"
+                    className="space-y-2"
+                    labelClassName="text-[11px] font-semibold text-slate-300"
+                  >
+                    {(fieldId) => (
+                      <div className="flex gap-2">
+                        <input
+                          id={fieldId}
+                          type="password"
+                          value={testPin}
+                          onChange={(e) => setTestPin(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && handleTestPinUnlock()}
+                          placeholder="Enter PIN to test..."
+                          className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleTestPinUnlock}
+                          className="rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-1.5 text-xs font-bold text-white transition-colors cursor-pointer"
+                        >
+                          Test
+                        </button>
+                      </div>
+                    )}
+                  </FormField>
 
                   {testPinMessage && (
                     <p
@@ -698,13 +710,13 @@ export const KeyEscrowView: React.FC = () => {
                 <Mail className="h-5 w-5 text-teal-400" />
                 <h4 className="text-sm font-bold text-slate-100">Email Public Key: {label}</h4>
               </div>
-              <button
-                type="button"
+              <IconButton
+                ariaLabel="Close dialog"
                 onClick={() => setEmailModalOpen(false)}
-                className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="text-slate-400 hover:text-slate-200 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none rounded"
               >
                 <X className="h-4 w-4" />
-              </button>
+              </IconButton>
             </div>
 
             {emailSuccessMsg ? (
@@ -743,15 +755,8 @@ export const KeyEscrowView: React.FC = () => {
                   </div>
                 )}
 
-                <div className="space-y-1">
-                  <label
-                    htmlFor="email-recipient-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Recipient / Admin Email Address
-                  </label>
+                <FormField label="Recipient / Admin Email Address" className="space-y-1">
                   <input
-                    id="email-recipient-input"
                     type="email"
                     required
                     value={recipientEmail}
@@ -759,24 +764,17 @@ export const KeyEscrowView: React.FC = () => {
                     placeholder="security@company.com"
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
                   />
-                </div>
+                </FormField>
 
-                <div className="space-y-1">
-                  <label
-                    htmlFor="email-note-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Instructions / Message (Optional)
-                  </label>
+                <FormField label="Instructions / Message (Optional)" className="space-y-1">
                   <textarea
-                    id="email-note-input"
                     rows={2}
                     value={customNote}
                     onChange={(e) => setCustomNote(e.target.value)}
                     placeholder="e.g. Please use this public key when encrypting confidential archives for my slot."
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
                   />
-                </div>
+                </FormField>
 
                 <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1 font-mono">
                   <div>

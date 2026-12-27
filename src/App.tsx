@@ -29,6 +29,7 @@ import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
+import { FormField } from "./components/ui/FormField";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { logAuditEvent } from "./lib/historyStore";
@@ -604,18 +605,20 @@ export const App: React.FC = () => {
                     {/* Container Governance & Compliance Manifest */}
                     <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
                       <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-2.5 cursor-pointer">
+                        <FormField
+                          label="Embed Governance & Compliance Manifest (Optional)"
+                          layout="inline-checkbox"
+                          className="gap-2.5"
+                          labelIcon={<Tag className="h-4 w-4 text-cyan-400" aria-hidden="true" />}
+                          labelClassName="font-bold text-slate-100"
+                        >
                           <input
                             type="checkbox"
                             checked={enableManifest}
                             onChange={(e) => setEnableManifest(e.target.checked)}
                             className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
                           />
-                          <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                            <Tag className="h-4 w-4 text-cyan-400" />
-                            <span>Embed Governance & Compliance Manifest (Optional)</span>
-                          </span>
-                        </label>
+                        </FormField>
                         <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded-md">
                           Provenance Passport
                         </span>
@@ -679,41 +682,39 @@ export const App: React.FC = () => {
                           </div>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="manifest-purpose-input"
-                                className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
-                              >
-                                <FileText className="w-3 h-3 text-slate-400" />
-                                <span>Purpose / Scope Summary</span>
-                              </label>
+                            <FormField
+                              label="Purpose / Scope Summary"
+                              className="space-y-1"
+                              labelIcon={
+                                <FileText className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                              }
+                              labelClassName="text-[11px] font-medium text-slate-300 gap-1"
+                            >
                               <input
-                                id="manifest-purpose-input"
                                 type="text"
                                 value={manifestPurpose}
                                 onChange={(e) => setManifestPurpose(e.target.value)}
                                 placeholder="e.g. Q3 Financial Audit & Disaster Recovery Archive"
                                 className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
                               />
-                            </div>
+                            </FormField>
 
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="manifest-org-input"
-                                className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
-                              >
-                                <Building2 className="w-3 h-3 text-slate-400" />
-                                <span>Issuing Organization / Dept</span>
-                              </label>
+                            <FormField
+                              label="Issuing Organization / Dept"
+                              className="space-y-1"
+                              labelIcon={
+                                <Building2 className="w-3 h-3 text-slate-400" aria-hidden="true" />
+                              }
+                              labelClassName="text-[11px] font-medium text-slate-300 gap-1"
+                            >
                               <input
-                                id="manifest-org-input"
                                 type="text"
                                 value={manifestOrganization}
                                 onChange={(e) => setManifestOrganization(e.target.value)}
                                 placeholder="e.g. Tokyo Treasury & Corporate Legal"
                                 className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
                               />
-                            </div>
+                            </FormField>
                           </div>
                         </div>
                       )}
@@ -722,18 +723,22 @@ export const App: React.FC = () => {
                     {/* Author Digital Signature (NIST FIPS 204 ML-DSA-65) */}
                     <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
                       <div className="flex items-center justify-between">
-                        <label className="flex items-center gap-2.5 cursor-pointer">
+                        <FormField
+                          label="Digitally Sign Container (NIST FIPS 204 ML-DSA-65)"
+                          layout="inline-checkbox"
+                          className="gap-2.5"
+                          labelIcon={
+                            <ShieldCheck className="h-4 w-4 text-indigo-400" aria-hidden="true" />
+                          }
+                          labelClassName="font-bold text-slate-100"
+                        >
                           <input
                             type="checkbox"
                             checked={enableAuthorSignature}
                             onChange={(e) => setEnableAuthorSignature(e.target.checked)}
                             className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
                           />
-                          <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                            <ShieldCheck className="h-4 w-4 text-indigo-400" />
-                            <span>Digitally Sign Container (NIST FIPS 204 ML-DSA-65)</span>
-                          </span>
-                        </label>
+                        </FormField>
                         <span className="text-[10px] font-mono text-indigo-300 bg-indigo-950/60 border border-indigo-800/40 px-2 py-0.5 rounded-md">
                           Anti-Tamper & Origin Proof
                         </span>
@@ -742,22 +747,19 @@ export const App: React.FC = () => {
                       {enableAuthorSignature && (
                         <div className="space-y-3 pt-1 border-t border-slate-800 animate-in fade-in">
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div className="space-y-1">
-                              <label
-                                htmlFor="author-label-input"
-                                className="text-[11px] font-medium text-slate-300"
-                              >
-                                Author / Officer Identity
-                              </label>
+                            <FormField
+                              label="Author / Officer Identity"
+                              className="space-y-1"
+                              labelClassName="text-[11px] font-medium text-slate-300"
+                            >
                               <input
-                                id="author-label-input"
                                 type="text"
                                 value={authorLabel}
                                 onChange={(e) => setAuthorLabel(e.target.value)}
                                 placeholder="e.g. Alice - Chief Security Officer"
                                 className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
                               />
-                            </div>
+                            </FormField>
 
                             <div className="space-y-1 flex flex-col justify-end">
                               <button
@@ -781,15 +783,18 @@ export const App: React.FC = () => {
                             </div>
                           </div>
 
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                              <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
-                              {authorSigningKeyBase64 && (
-                                <span className="text-emerald-400 flex items-center gap-1">
-                                  <ShieldCheck className="h-3 w-3" /> Key Loaded
+                          <FormField
+                            label="ML-DSA-65 Private Signing Key (Base64 Seed)"
+                            className="space-y-1"
+                            labelClassName="text-[10px] text-slate-400 font-mono font-normal"
+                            labelAside={
+                              authorSigningKeyBase64 ? (
+                                <span className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
+                                  <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Key Loaded
                                 </span>
-                              )}
-                            </div>
+                              ) : undefined
+                            }
+                          >
                             <input
                               type="password"
                               value={authorSigningKeyBase64}
@@ -797,7 +802,7 @@ export const App: React.FC = () => {
                               placeholder="Paste 32-byte Base64 ML-DSA Seed or click generate above..."
                               className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
                             />
-                          </div>
+                          </FormField>
                         </div>
                       )}
                     </div>

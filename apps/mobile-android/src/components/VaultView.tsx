@@ -13,6 +13,8 @@ import {
 import type React from "react";
 import { useState } from "react";
 import { deleteEncryptedVaultKey, type VaultKeyItem } from "../lib/vaultStorage";
+import { FormField } from "./ui/FormField";
+import { IconButton } from "./ui/IconButton";
 
 interface VaultViewProps {
   keys: VaultKeyItem[];
@@ -137,24 +139,30 @@ export const VaultView: React.FC<VaultViewProps> = ({
           </span>
         </div>
 
-        <div className="relative">
-          <Search
-            className={`absolute left-3 top-2.5 w-3.5 h-3.5 ${
-              theme === "dark" ? "text-slate-500" : "text-slate-400"
-            }`}
-          />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search keys by filename or role..."
-            className={`w-full pl-9 pr-3 py-2.5 rounded-xl border text-xs transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-              theme === "dark"
-                ? "border-slate-800 bg-slate-950 text-white placeholder-slate-500 focus:border-cyan-500"
-                : "border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:border-cyan-600 shadow-sm"
-            }`}
-          />
-        </div>
+        <FormField label="Search stored custodian keys" srOnly className="relative">
+          {(fieldId) => (
+            <>
+              <Search
+                className={`absolute left-3 top-2.5 w-3.5 h-3.5 ${
+                  theme === "dark" ? "text-slate-500" : "text-slate-400"
+                }`}
+                aria-hidden="true"
+              />
+              <input
+                id={fieldId}
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search keys by filename or role..."
+                className={`w-full pl-9 pr-3 py-2.5 rounded-xl border text-xs transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                  theme === "dark"
+                    ? "border-slate-800 bg-slate-950 text-white placeholder-slate-500 focus:border-cyan-500"
+                    : "border-slate-300 bg-white text-slate-900 placeholder-slate-400 focus:border-cyan-600 shadow-sm"
+                }`}
+              />
+            </>
+          )}
+        </FormField>
       </div>
 
       {/* Keys List */}
@@ -236,18 +244,18 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   />
                 </button>
 
-                <button
-                  type="button"
+                <IconButton
+                  ariaLabel={`Delete key ${keyItem.fileName}`}
                   onClick={(e) => handleDelete(keyItem.id, keyItem.fileName, e)}
                   className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none ${
                     theme === "dark"
                       ? "text-slate-500 hover:text-rose-400 hover:bg-rose-950/30"
                       : "text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                   }`}
-                  title="Delete key"
+                  title={`Delete key ${keyItem.fileName}`}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                </IconButton>
               </div>
 
               <div
@@ -297,13 +305,13 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   <div className="text-[10px] text-slate-500">Offline Hardware Enclave</div>
                 </div>
               </div>
-              <button
-                type="button"
+              <IconButton
+                ariaLabel="Close dialog"
                 onClick={() => setSelectedKey(null)}
                 className="p-1 rounded-lg text-slate-400 hover:text-white cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
               >
                 <X className="w-4 h-4" />
-              </button>
+              </IconButton>
             </div>
 
             <div className="space-y-2.5 text-xs">

@@ -10,6 +10,7 @@ import {
   uint8ArrayToBase64,
 } from "../lib/cryptoVault";
 import { type AuthConfig, saveAuthConfig } from "../lib/vaultStorage";
+import { FormField } from "./ui/FormField";
 
 interface BiometricGateProps {
   config: AuthConfig;
@@ -144,17 +145,11 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
         </div>
 
         <form onSubmit={handleSetupSubmit} className="space-y-4">
-          <div className="space-y-1">
-            <label
-              htmlFor="setup-pin"
-              className={`text-xs font-semibold ${
-                theme === "dark" ? "text-slate-300" : "text-slate-700"
-              }`}
-            >
-              Create 4-8 Digit Master PIN
-            </label>
+          <FormField
+            label="Create 4-8 Digit Master PIN"
+            labelClassName={theme === "dark" ? "text-slate-300" : "text-slate-700"}
+          >
             <input
-              id="setup-pin"
               type="password"
               maxLength={8}
               required
@@ -167,19 +162,13 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
                   : "border-slate-300 bg-white text-slate-900 focus:border-cyan-600 shadow-sm"
               }`}
             />
-          </div>
+          </FormField>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="confirm-pin"
-              className={`text-xs font-semibold ${
-                theme === "dark" ? "text-slate-300" : "text-slate-700"
-              }`}
-            >
-              Confirm Master PIN
-            </label>
+          <FormField
+            label="Confirm Master PIN"
+            labelClassName={theme === "dark" ? "text-slate-300" : "text-slate-700"}
+          >
             <input
-              id="confirm-pin"
               type="password"
               maxLength={8}
               required
@@ -192,10 +181,19 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
                   : "border-slate-300 bg-white text-slate-900 focus:border-cyan-600 shadow-sm"
               }`}
             />
-          </div>
+          </FormField>
 
-          <label
-            className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer ${
+          <FormField
+            label="Enable Biometrics (Fingerprint / Face)"
+            layout="inline-checkbox"
+            labelIcon={<Fingerprint className="w-4 h-4 text-cyan-500" aria-hidden="true" />}
+            description={
+              hardwareAvailable === false
+                ? "Hardware biometrics not detected on this browser — Master PIN will be used."
+                : "Unlock instantly with hardware biometrics when available."
+            }
+            descriptionClassName={theme === "dark" ? "text-slate-400" : "text-slate-500"}
+            className={`p-3 rounded-xl border ${
               theme === "dark"
                 ? "bg-slate-900 border-slate-800 text-slate-200"
                 : "bg-white border-slate-200 text-slate-800 shadow-sm"
@@ -207,22 +205,7 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
               onChange={(e) => setEnableBiometrics(e.target.checked)}
               className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
             />
-            <div className="text-left">
-              <span className="text-xs font-semibold block flex items-center gap-1.5">
-                <Fingerprint className="w-4 h-4 text-cyan-500" />
-                <span>Enable Biometrics (Fingerprint / Face)</span>
-              </span>
-              <span
-                className={`text-[10px] block ${
-                  theme === "dark" ? "text-slate-400" : "text-slate-500"
-                }`}
-              >
-                {hardwareAvailable === false
-                  ? "Hardware biometrics not detected on this browser — Master PIN will be used."
-                  : "Unlock instantly with hardware biometrics when available."}
-              </span>
-            </div>
-          </label>
+          </FormField>
 
           {setupError && (
             <p className="text-xs text-rose-400 font-mono text-center">{setupError}</p>
@@ -303,18 +286,20 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
         </div>
 
         <form onSubmit={handlePinUnlock} className="flex gap-2">
-          <input
-            type="password"
-            maxLength={8}
-            value={unlockPin}
-            onChange={(e) => setUnlockPin(e.target.value)}
-            placeholder="Enter Master PIN"
-            className={`flex-1 rounded-xl border px-3 py-2 text-center text-sm font-mono tracking-widest transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-              theme === "dark"
-                ? "border-slate-800 bg-slate-950 text-white placeholder-slate-600 focus:border-cyan-500"
-                : "border-slate-300 bg-white text-slate-900 focus:border-cyan-600 shadow-sm"
-            }`}
-          />
+          <FormField label="Master PIN" srOnly className="flex-1">
+            <input
+              type="password"
+              maxLength={8}
+              value={unlockPin}
+              onChange={(e) => setUnlockPin(e.target.value)}
+              placeholder="Enter Master PIN"
+              className={`w-full rounded-xl border px-3 py-2 text-center text-sm font-mono tracking-widest transition-all focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                theme === "dark"
+                  ? "border-slate-800 bg-slate-950 text-white placeholder-slate-600 focus:border-cyan-500"
+                  : "border-slate-300 bg-white text-slate-900 focus:border-cyan-600 shadow-sm"
+              }`}
+            />
+          </FormField>
           <button
             type="submit"
             disabled={isProcessing}

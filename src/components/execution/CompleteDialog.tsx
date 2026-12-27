@@ -28,6 +28,8 @@ import {
 } from "../../lib/tauri";
 import { cn, formatBytes } from "../../lib/utils";
 import type { ExportedShare } from "../../types/container";
+import { FormField } from "../ui/FormField";
+import { IconButton } from "../ui/IconButton";
 
 interface CompleteDialogProps {
   title: string;
@@ -557,18 +559,27 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
 
                   <div className="flex flex-wrap items-center gap-2">
                     {/* Optional PIN Input */}
-                    <div className="flex items-center gap-1 bg-slate-950 border border-slate-700 px-2 py-1 rounded-lg">
-                      <KeyRound className="h-3 w-3 text-amber-400" />
-                      <input
-                        type="text"
-                        value={currentPin}
-                        onChange={(e) =>
-                          setSharePins({ ...sharePins, [s.custodian_id]: e.target.value })
-                        }
-                        placeholder="PIN (Optional)"
-                        className="w-24 bg-transparent text-[11px] text-slate-200 focus:outline-none font-mono"
-                      />
-                    </div>
+                    <FormField
+                      label={`Optional PIN for ${s.label}`}
+                      srOnly
+                      className="flex items-center gap-1 bg-slate-950 border border-slate-700 px-2 py-1 rounded-lg"
+                    >
+                      {(fieldId) => (
+                        <>
+                          <KeyRound className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                          <input
+                            id={fieldId}
+                            type="text"
+                            value={currentPin}
+                            onChange={(e) =>
+                              setSharePins({ ...sharePins, [s.custodian_id]: e.target.value })
+                            }
+                            placeholder="PIN (Optional)"
+                            className="w-24 bg-transparent text-[11px] text-slate-200 focus:outline-none font-mono"
+                          />
+                        </>
+                      )}
+                    </FormField>
 
                     {/* Copy Public Key for PQC */}
                     {isPqc && s.pqc_public_key_base64 && (
@@ -696,13 +707,13 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                   Email Key Token: {emailModalShare.label}
                 </h4>
               </div>
-              <button
-                type="button"
+              <IconButton
+                ariaLabel="Close dialog"
                 onClick={() => setEmailModalShare(null)}
-                className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                className="text-slate-400 hover:text-slate-200 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none rounded"
               >
                 <X className="h-4 w-4" />
-              </button>
+              </IconButton>
             </div>
 
             {emailSuccessMsg ? (
@@ -734,15 +745,8 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-1">
-                  <label
-                    htmlFor="custodian-email-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Custodian Email Address
-                  </label>
+                <FormField label="Custodian Email Address" className="space-y-1">
                   <input
-                    id="custodian-email-input"
                     type="email"
                     required
                     value={recipientEmail}
@@ -750,24 +754,20 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                     placeholder="custodian@company.com"
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
                   />
-                </div>
+                </FormField>
 
-                <div className="space-y-1">
-                  <label
-                    htmlFor="admin-note-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Admin Instructions / Custom Note (Optional)
-                  </label>
+                <FormField
+                  label="Admin Instructions / Custom Note (Optional)"
+                  className="space-y-1"
+                >
                   <textarea
-                    id="admin-note-input"
                     rows={2}
                     value={customNote}
                     onChange={(e) => setCustomNote(e.target.value)}
                     placeholder="e.g. Please save this key file to your secure encrypted USB drive."
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
                   />
-                </div>
+                </FormField>
 
                 <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1 font-mono">
                   <div>
