@@ -44,22 +44,33 @@ jobs:
           bunx cap sync android
 
       - name: Prepare Android Signing Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p $HOME/keystore
-          RELEASE_PASS="DualCrypt2026SecurePass!"
-          keytool -genkeypair -v \
-            -keystore $HOME/keystore/release.jks \
-            -storetype PKCS12 \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -alias dualcrypt \
-            -dname "CN=DualCrypt, OU=Security, O=DualCrypt, L=San Francisco, ST=CA, C=US" \
-            -storepass "$RELEASE_PASS" \
-            -keypass "$RELEASE_PASS"
-          echo "KEYSTORE_PATH=$HOME/keystore/release.jks" >> $GITHUB_ENV
-          echo "KEY_ALIAS=dualcrypt" >> $GITHUB_ENV
-          echo "KEY_PASS=$RELEASE_PASS" >> $GITHUB_ENV
+          MISSING=0
+          for SECRET_NAME in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!SECRET_NAME:-}" ]; then
+              echo "::error::Missing required Android signing secret: ${SECRET_NAME}"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -ne 0 ]; then
+            exit 1
+          fi
+
+          umask 077
+          KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::Decoded Android signing keystore is empty"
+            rm -f "$KEYSTORE_FILE"
+            exit 1
+          fi
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
       - name: Build Android Release Artifacts (R8 Code Protected)
         run: |
@@ -68,24 +79,33 @@ jobs:
           ./gradlew assembleRelease bundleRelease
 
       - name: Sign & Align Android Packages
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p dist-android
           APKSIGNER=$(find $ANDROID_SDK_ROOT/build-tools/ -name apksigner | sort -V | tail -n 1)
           ZIPALIGN=$(find $ANDROID_SDK_ROOT/build-tools/ -name zipalign | sort -V | tail -n 1)
           REL_TAG="${{ github.ref_name || inputs.release_tag || 'v0.5.1' }}"
           VERSION="${REL_TAG#v}"
-          
+
           # 1. Align and Sign APK with v1, v2, v3, and v4 signatures
           RAW_APK=$(find apps/mobile-android/android/app/build/outputs/apk/release/ -type f -name "*.apk" | head -n 1)
           echo "Found raw APK: $RAW_APK"
           $ZIPALIGN -v -p 4 "$RAW_APK" "dist-android/DualCrypt.Enterprise_${VERSION}.apk"
-          $APKSIGNER sign --ks "$KEYSTORE_PATH" --ks-pass pass:"$KEY_PASS" --key-pass pass:"$KEY_PASS" --ks-key-alias "$KEY_ALIAS" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true "dist-android/DualCrypt.Enterprise_${VERSION}.apk"
+          $APKSIGNER sign --ks "$KEYSTORE_PATH" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --ks-key-alias "$ANDROID_KEY_ALIAS" --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true "dist-android/DualCrypt.Enterprise_${VERSION}.apk"
 
           # 2. Sign AAB with jarsigner
           RAW_AAB=$(find apps/mobile-android/android/app/build/outputs/bundle/release/ -type f -name "*.aab" | head -n 1)
           echo "Found raw AAB: $RAW_AAB"
           cp "$RAW_AAB" "dist-android/DualCrypt.Enterprise_${VERSION}.aab"
-          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 -keystore "$KEYSTORE_PATH" -storepass "$KEY_PASS" -keypass "$KEY_PASS" "dist-android/DualCrypt.Enterprise_${VERSION}.aab" "$KEY_ALIAS"
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 -keystore "$KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD "dist-android/DualCrypt.Enterprise_${VERSION}.aab" "$ANDROID_KEY_ALIAS"
+
+      - name: Clean Up Android Signing Keystore
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Verify Android Cryptographic Signatures
         run: |
