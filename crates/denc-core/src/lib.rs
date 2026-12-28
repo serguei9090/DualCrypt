@@ -566,14 +566,16 @@ fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
                     );
                     pass_key.zeroize();
 
-                    let decrypted_json = decrypted_json_res.map_err(|_| {
+                    let mut decrypted_json = decrypted_json_res.map_err(|_| {
                         DencError::Custom(format!(
                             "Invalid passphrase for custodian {}",
                             descriptor.label
                         ))
                     })?;
 
-                    let share: SecretShare = serde_json::from_slice(&decrypted_json)?;
+                    let share_res: Result<SecretShare, _> = serde_json::from_slice(&decrypted_json);
+                    decrypted_json.zeroize();
+                    let share = share_res?;
                     recovered_shares.push(share);
                 } else if descriptor.auth_type == AuthType::PostQuantum {
                     let priv_key_b64 = cred.pqc_private_key_base64.as_deref().ok_or_else(|| {
@@ -585,10 +587,18 @@ fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
 
                     let pqc_share: PqcEncryptedShare =
                         serde_json::from_slice(&descriptor.encrypted_share).map_err(|e| {
-                            DencError::Custom(format!("Failed to parse PQC share payload: {}", e))
+                            DencError::Custom(format!(
+                                "Failed to parse PQC share payload for custodian {}: {}",
+                                descriptor.label, e
+                            ))
                         })?;
 
-                    let share = decapsulate_share_ml_kem(priv_key_b64, &pqc_share)?;
+                    let share = decapsulate_share_ml_kem(priv_key_b64, &pqc_share).map_err(|e| {
+                        DencError::Custom(format!(
+                            "ML-KEM decapsulation failed for custodian {}: {}",
+                            descriptor.label, e
+                        ))
+                    })?;
                     recovered_shares.push(share);
                 }
             }
@@ -726,6 +736,186 @@ pub fn decrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
     };
 
     Ok(decrypted_bytes)
+}
+
+/// Verify a single custodian's credential against a parsed `.denc` container header.
+///
+/// - For `Passphrase`: derives the Argon2id key, unwraps the AES-256-GCM embedded share, validates
+///   the JSON structure and custodian ID match, and immediately zeroizes derived key & plaintext buffers.
+/// - For `PostQuantum`: decapsulates the ML-KEM-768 embedded share, validates custodian ID match,
+///   and immediately zeroizes the recovered share buffer.
+/// - For `KeyFile` / `OtpChallenge`: validates the direct share structure and custodian ID match
+///   (cryptographic authenticity of raw keyfiles is proven during DEK reconstruction).
+pub fn verify_custodian_credential_in_header(
+    header: &DencHeader,
+    cred: &CustodianCredential,
+    current_timestamp_utc: u64,
+) -> Result<(), DencError> {
+    // 1. Enforce time-lock escrow rules before accepting the credential
+    if let Some(manifest) = &header.manifest {
+        if let Some(timelocks) = &manifest.custodian_timelocks {
+            if let Some(&unlock_time) = timelocks.get(&cred.custodian_id) {
+                if current_timestamp_utc < unlock_time {
+                    return Err(DencError::TimelockActive {
+                        custodian_id: cred.custodian_id,
+                        unlock_time,
+                        current_time: current_timestamp_utc,
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Locate the matching custodian descriptor in the header
+    let descriptor = header
+        .custodians
+        .iter()
+        .find(|c| c.custodian_id == cred.custodian_id)
+        .ok_or_else(|| {
+            DencError::Custom(format!(
+                "Custodian {} not found in container header",
+                cred.custodian_id
+            ))
+        })?;
+
+    match descriptor.auth_type {
+        AuthType::Passphrase => {
+            let pass = cred
+                .passphrase
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .ok_or_else(|| {
+                    DencError::Custom(format!(
+                        "Passphrase required for custodian {}",
+                        descriptor.label
+                    ))
+                })?;
+
+            let mut pass_key = derive_key_argon2id(pass.as_bytes(), &descriptor.salt)?;
+            let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&pass_key));
+            let share_nonce = Nonce::from_slice(&descriptor.salt[0..12]);
+
+            let decrypted_json_res = cipher.decrypt(
+                share_nonce,
+                Payload {
+                    msg: &descriptor.encrypted_share,
+                    aad: &descriptor.salt,
+                },
+            );
+            pass_key.zeroize();
+
+            let mut decrypted_json = decrypted_json_res.map_err(|_| {
+                DencError::Custom(format!(
+                    "Invalid passphrase for custodian {}",
+                    descriptor.label
+                ))
+            })?;
+
+            let share_res: Result<SecretShare, _> = serde_json::from_slice(&decrypted_json);
+            decrypted_json.zeroize();
+
+            let mut share = share_res?;
+            let id_matches = share.id == descriptor.custodian_id && !share.data.is_empty();
+            let got_id = share.id;
+            share.zeroize();
+
+            if !id_matches {
+                return Err(DencError::Custom(format!(
+                    "Decrypted share belongs to Custodian {}, expected {}",
+                    got_id, descriptor.label
+                )));
+            }
+            Ok(())
+        }
+        AuthType::PostQuantum => {
+            let priv_key_b64 = cred
+                .pqc_private_key_base64
+                .as_deref()
+                .filter(|k| !k.trim().is_empty())
+                .ok_or_else(|| {
+                    DencError::Custom(format!(
+                        "ML-KEM Private Key required for custodian {}",
+                        descriptor.label
+                    ))
+                })?;
+
+            let pqc_share: PqcEncryptedShare =
+                serde_json::from_slice(&descriptor.encrypted_share).map_err(|e| {
+                    DencError::Custom(format!(
+                        "Failed to parse PQC share payload for custodian {}: {}",
+                        descriptor.label, e
+                    ))
+                })?;
+
+            let mut share = decapsulate_share_ml_kem(priv_key_b64, &pqc_share).map_err(|e| {
+                DencError::Custom(format!(
+                    "ML-KEM decapsulation failed for custodian {}: {}",
+                    descriptor.label, e
+                ))
+            })?;
+            let id_matches = share.id == descriptor.custodian_id && !share.data.is_empty();
+            let got_id = share.id;
+            share.zeroize();
+
+            if !id_matches {
+                return Err(DencError::Custom(format!(
+                    "Decapsulated PQC share belongs to Custodian {}, expected {}",
+                    got_id, descriptor.label
+                )));
+            }
+            Ok(())
+        }
+        AuthType::KeyFile | AuthType::OtpChallenge => {
+            let share = cred.direct_share.as_ref().ok_or_else(|| {
+                DencError::Custom(format!(
+                    "Key share file required for custodian {}",
+                    descriptor.label
+                ))
+            })?;
+
+            if share.data.is_empty() {
+                return Err(DencError::Custom(format!(
+                    "Invalid key share file for custodian {}: share payload is empty",
+                    descriptor.label
+                )));
+            }
+            if share.id != descriptor.custodian_id {
+                return Err(DencError::Custom(format!(
+                    "Key share belongs to Custodian {}, not {}",
+                    share.id, descriptor.label
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Verify a single custodian's credential against a `.denc` container stream.
+pub fn verify_custodian_credential_stream<R: Read>(
+    reader: &mut R,
+    mut cred: CustodianCredential,
+    current_timestamp_utc: u64,
+) -> Result<(), DencError> {
+    let (header, _, _) = DencHeader::deserialize(reader)?;
+    let res = verify_custodian_credential_in_header(&header, &cred, current_timestamp_utc);
+    if let Some(ref mut share) = cred.direct_share {
+        share.zeroize();
+    }
+    res
+}
+
+/// Verify a single custodian's credential against a `.denc` file on disk.
+pub fn verify_custodian_credential_file<P: AsRef<Path>>(
+    input_path: P,
+    cred: CustodianCredential,
+) -> Result<(), DencError> {
+    let input_file = File::open(input_path)?;
+    let mut reader = BufReader::new(input_file);
+    let current_timestamp_utc = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    verify_custodian_credential_stream(&mut reader, cred, current_timestamp_utc)
 }
 
 #[cfg(test)]
@@ -1399,5 +1589,186 @@ mod tests {
 
         assert_eq!(dec_bytes, original_data.len() as u64);
         assert_eq!(decrypted_output, original_data);
+    }
+
+    #[test]
+    fn test_upfront_custodian_verification_passphrase_pqc_keyfile_and_timelock() {
+        use std::io::Cursor;
+
+        let kem_kp = pqc::generate_ml_kem_keypair().expect("ML-KEM keygen failed");
+        let wrong_kem_kp = pqc::generate_ml_kem_keypair().expect("ML-KEM keygen failed");
+        let unlock_time = 2_000_000_000u64;
+
+        let mut timelocks = std::collections::HashMap::new();
+        timelocks.insert(3u8, unlock_time);
+
+        let payload = b"Upfront verification test payload";
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 3,
+            chunk_size: Some(4096),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Alice (Passphrase)".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("CorrectPass#2026!".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Bob (PQC)".to_string(),
+                    auth_type: AuthType::PostQuantum,
+                    passphrase: None,
+                    public_key_base64: Some(kem_kp.public_key_base64.clone()),
+                },
+                CustodianInput {
+                    custodian_id: 3,
+                    label: "Carol (Escrow KeyFile)".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: Some(DencManifest {
+                classification: "CONFIDENTIAL".to_string(),
+                purpose: None,
+                organization: None,
+                created_at_utc: 1_900_000_000,
+                original_filename: Some("test.bin".to_string()),
+                is_directory: None,
+                custodian_timelocks: Some(timelocks),
+            }),
+        };
+
+        let mut input_cursor = Cursor::new(payload.as_slice());
+        let mut encrypted_bytes = Vec::new();
+        let enc_res = encrypt_stream(
+            &mut input_cursor,
+            &mut encrypted_bytes,
+            payload.len() as u64,
+            params,
+            |_, _| {},
+            None,
+        )
+        .expect("encrypt_stream failed");
+
+        let carol_share = enc_res
+            .exported_shares
+            .iter()
+            .find(|s| s.custodian_id == 3)
+            .and_then(|s| s.share.clone())
+            .expect("Expected Carol's keyfile share");
+
+        // 1. Valid passphrase passes
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("CorrectPass#2026!".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            unlock_time + 10,
+        )
+        .expect("Valid passphrase should verify");
+
+        // 2. Wrong passphrase fails with custodian attribution
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        let err = verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("WrongPassphrase!".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            unlock_time + 10,
+        )
+        .expect_err("Wrong passphrase must fail");
+        assert!(err
+            .to_string()
+            .contains("Invalid passphrase for custodian Alice (Passphrase)"));
+
+        // 3. Valid ML-KEM private key passes
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: None,
+                direct_share: None,
+                pqc_private_key_base64: Some(kem_kp.private_key_base64.clone()),
+            },
+            unlock_time + 10,
+        )
+        .expect("Valid ML-KEM key should verify");
+
+        // 4. Wrong ML-KEM private key fails with custodian attribution
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        let err = verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: None,
+                direct_share: None,
+                pqc_private_key_base64: Some(wrong_kem_kp.private_key_base64.clone()),
+            },
+            unlock_time + 10,
+        )
+        .expect_err("Wrong ML-KEM key must fail");
+        assert!(err
+            .to_string()
+            .contains("ML-KEM decapsulation failed for custodian Bob (PQC)"));
+
+        // 5. Keyfile with wrong custodian ID fails
+        let mut wrong_id_share = carol_share.clone();
+        wrong_id_share.id = 1;
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        let err = verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 3,
+                passphrase: None,
+                direct_share: Some(wrong_id_share),
+                pqc_private_key_base64: None,
+            },
+            unlock_time + 10,
+        )
+        .expect_err("Mismatched keyfile custodian ID must fail");
+        assert!(err.to_string().contains("belongs to Custodian 1"));
+
+        // 6. Keyfile before timelock fails with TimelockActive
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        let err = verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 3,
+                passphrase: None,
+                direct_share: Some(carol_share.clone()),
+                pqc_private_key_base64: None,
+            },
+            unlock_time - 1,
+        )
+        .expect_err("Time-locked custodian must fail before release");
+        assert!(matches!(err, DencError::TimelockActive { custodian_id: 3, .. }));
+
+        // 7. Keyfile after timelock succeeds
+        let mut cursor = Cursor::new(encrypted_bytes.as_slice());
+        verify_custodian_credential_stream(
+            &mut cursor,
+            CustodianCredential {
+                custodian_id: 3,
+                passphrase: None,
+                direct_share: Some(carol_share),
+                pqc_private_key_base64: None,
+            },
+            unlock_time + 10,
+        )
+        .expect("Valid keyfile after timelock should pass");
     }
 }

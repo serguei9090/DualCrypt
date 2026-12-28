@@ -6,6 +6,8 @@ export interface CustodianState {
   label: string;
   authType: AuthMethod;
   isVerified: boolean;
+  isVerifying?: boolean;
+  verificationError?: string | null;
   passphrase?: string;
   shareDataJson?: string;
   publicKeyBase64?: string;
@@ -37,6 +39,7 @@ interface CustodianGridProps {
     },
   ) => void;
   onEditCustodian?: (custodianId: number) => void;
+  onClearCustodianError?: (custodianId: number) => void;
   onAirGapClick?: (custodianId: number) => void;
 }
 
@@ -47,10 +50,17 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
   onCredentialSubmit,
   onUpdateSetup,
   onEditCustodian,
+  onClearCustodianError,
   onAirGapClick,
 }) => {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div
+      className={
+        custodians.length <= 2
+          ? "grid grid-cols-1 md:grid-cols-2 gap-4"
+          : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+      }
+    >
       {custodians.map((c) => (
         <CustodianCard
           key={c.custodianId}
@@ -58,6 +68,8 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
           label={c.label}
           authType={c.authType}
           isVerified={c.isVerified}
+          isVerifying={c.isVerifying}
+          verificationError={c.verificationError}
           mode={mode}
           resetKey={resetKey}
           initialPassphrase={c.passphrase}
@@ -65,10 +77,9 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
           timelockNotBeforeUtc={c.timelockNotBeforeUtc}
           onCredentialSubmit={onCredentialSubmit}
           onUpdateSetup={(data) => onUpdateSetup?.(c.custodianId, data)}
-          onEdit={
-            mode === "encrypt_setup" && onEditCustodian
-              ? () => onEditCustodian(c.custodianId)
-              : undefined
+          onEdit={onEditCustodian ? () => onEditCustodian(c.custodianId) : undefined}
+          onClearError={
+            onClearCustodianError ? () => onClearCustodianError(c.custodianId) : undefined
           }
           onAirGapClick={onAirGapClick}
         />

@@ -13,6 +13,7 @@ import {
   EyeOff,
   FileKey,
   KeyRound,
+  Loader2,
   Lock,
   RefreshCw,
   Shield,
@@ -45,6 +46,8 @@ interface CustodianCardProps {
   label: string;
   authType: AuthMethod;
   isVerified: boolean;
+  isVerifying?: boolean;
+  verificationError?: string | null;
   mode: "encrypt_setup" | "decrypt_unlock";
   resetKey?: number;
   initialPassphrase?: string;
@@ -67,6 +70,7 @@ interface CustodianCardProps {
     timelockNotBeforeUtc?: number;
   }) => void;
   onEdit?: () => void;
+  onClearError?: () => void;
   onAirGapClick?: (custodianId: number) => void;
 }
 
@@ -75,6 +79,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   label,
   authType,
   isVerified,
+  isVerifying = false,
+  verificationError = null,
   mode,
   resetKey = 0,
   initialPassphrase,
@@ -83,6 +89,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   onCredentialSubmit,
   onUpdateSetup,
   onEdit,
+  onClearError,
   onAirGapClick,
 }) => {
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
@@ -508,13 +515,32 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     };
   }, []);
 
+  const scrubLocalSecrets = useCallback(() => {
+    clearPassphraseAuxState();
+    setPassphrase("");
+    setShowPassword(false);
+    setKeyFileName(null);
+    setKeyFilePath(null);
+    setRawKeyFileContent(null);
+    setIsPinProtectedKey(false);
+    setKeyFilePin("");
+    setPinError(null);
+    setHardwareError(null);
+    setPqcPrivateKey("");
+    setPqcError(null);
+    setOtpCode("");
+  }, [clearPassphraseAuxState]);
+
+  const handleDecryptEditClick = () => {
+    scrubLocalSecrets();
+    onEdit?.();
+  };
+
   useEffect(() => {
     if (resetKey > 0) {
-      clearPassphraseAuxState();
-      setPassphrase("");
-      setShowPassword(false);
+      scrubLocalSecrets();
     }
-  }, [resetKey, clearPassphraseAuxState]);
+  }, [resetKey, scrubLocalSecrets]);
 
   const passphraseStrength = useMemo(() => evaluatePassphraseStrength(passphrase), [passphrase]);
 
@@ -604,18 +630,33 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     return "Credential Configured";
   })();
 
+  const hasVerificationError =
+    mode === "decrypt_unlock" && !isVerified && Boolean(verificationError);
+  const isKeyfileDecrypt = mode === "decrypt_unlock" && authType === "keyfile";
+
   return (
     <div
       className={cn(
         "relative rounded-2xl border p-5 transition-all duration-300 backdrop-blur-md",
         isVerified
           ? "border-emerald-500/50 bg-slate-900/90 shadow-[0_0_25px_rgba(16,185,129,0.15)]"
-          : "border-slate-800 bg-slate-900/60 hover:border-slate-700",
+          : hasVerificationError
+            ? "border-rose-500/50 bg-slate-900/80 shadow-[0_0_20px_rgba(244,63,94,0.12)]"
+            : "border-slate-800 bg-slate-900/60 hover:border-slate-700",
       )}
     >
       <div className="flex items-center justify-between mb-4 border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-3">
-          <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-slate-800 font-mono text-xs font-bold text-cyan-400 border border-slate-700">
+          <span
+            className={cn(
+              "flex h-7 w-7 items-center justify-center rounded-xl font-mono text-xs font-bold border",
+              isVerified
+                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                : hasVerificationError
+                  ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
+                  : "bg-slate-800 text-cyan-400 border-slate-700",
+            )}
+          >
             P{custodianId}
           </span>
           <div>
@@ -645,9 +686,25 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
         </div>
 
         {isVerified && (
-          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-mono font-medium text-emerald-400">
+          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-mono font-medium text-emerald-400 whitespace-nowrap shrink-0">
             <CheckCircle2 className="h-3.5 w-3.5" />{" "}
-            {mode === "encrypt_setup" ? "Confirmed" : "VERIFIED"}
+            {mode === "encrypt_setup"
+              ? "Confirmed"
+              : isKeyfileDecrypt
+                ? "SHARE LOADED"
+                : "VERIFIED"}
+          </span>
+        )}
+
+        {!isVerified && isVerifying && mode === "decrypt_unlock" && (
+          <span className="flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-mono font-medium text-cyan-300 whitespace-nowrap shrink-0">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> VERIFYING
+          </span>
+        )}
+
+        {!isVerified && !isVerifying && hasVerificationError && (
+          <span className="flex items-center gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/15 px-2.5 py-1 text-[11px] font-mono font-semibold uppercase tracking-wider text-rose-400 whitespace-nowrap shrink-0">
+            VERIFICATION FAILED
           </span>
         )}
 
@@ -663,11 +720,15 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
           </span>
         )}
 
-        {!isVerified && !isTimelockedNow && timelockNotBeforeUtc && (
-          <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-mono text-emerald-400">
-            <CheckCircle2 className="h-3 w-3" /> ESCROW ACTIVE
-          </span>
-        )}
+        {!isVerified &&
+          !isTimelockedNow &&
+          !hasVerificationError &&
+          !isVerifying &&
+          timelockNotBeforeUtc && (
+            <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-mono text-emerald-400">
+              <CheckCircle2 className="h-3 w-3" /> ESCROW ACTIVE
+            </span>
+          )}
       </div>
 
       {!isVerified ? (
@@ -795,6 +856,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         <input
                           id={`passphrase-input-${custodianId}`}
                           type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           placeholder="Set custodian passphrase..."
                           value={passphrase}
                           onChange={(e) => {
@@ -883,6 +946,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         <input
                           id={`passphrase-confirm-${custodianId}`}
                           type={showConfirmPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           aria-label="Confirm custodian passphrase..."
                           placeholder="Confirm custodian passphrase..."
                           value={confirmPassphrase}
@@ -963,17 +1028,41 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                     </>
                   ) : (
                     <>
+                      <label
+                        htmlFor={`decrypt-passphrase-input-${custodianId}`}
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Passphrase
+                      </label>
                       <div className="relative">
                         <input
+                          id={`decrypt-passphrase-input-${custodianId}`}
                           type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
+                          aria-invalid={hasVerificationError || undefined}
+                          disabled={isVerifying}
                           placeholder="Enter custodian passphrase to unlock share..."
                           value={passphrase}
-                          onChange={(e) => setPassphrase(e.target.value)}
-                          onKeyDown={(e) => e.key === "Enter" && handlePassphraseSubmit()}
-                          className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
+                          onChange={(e) => {
+                            setPassphrase(e.target.value);
+                            if (verificationError) onClearError?.();
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !isVerifying) {
+                              handlePassphraseSubmit();
+                            }
+                          }}
+                          className={cn(
+                            "w-full rounded-xl border bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus-visible:ring-2 focus-visible:outline-none font-mono disabled:opacity-60",
+                            hasVerificationError
+                              ? "border-rose-500 focus:border-rose-400 focus-visible:ring-rose-500/40"
+                              : "border-slate-800 focus:border-cyan-500 focus-visible:ring-cyan-500",
+                          )}
                         />
                         <button
                           type="button"
+                          aria-label="Toggle passphrase visibility"
                           onClick={() => setShowPassword(!showPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
@@ -985,13 +1074,30 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         </button>
                       </div>
 
+                      {hasVerificationError && (
+                        <p
+                          role="alert"
+                          className="text-xs text-rose-400 flex items-start gap-1.5 leading-snug"
+                        >
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{verificationError}</span>
+                        </p>
+                      )}
+
                       <button
                         type="button"
-                        disabled={!passphrase}
+                        disabled={!passphrase || isVerifying}
                         onClick={handlePassphraseSubmit}
-                        className="w-full rounded-xl bg-cyan-600/90 hover:bg-cyan-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
                       >
-                        Submit Custodian Share
+                        {isVerifying ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>Verifying Share...</span>
+                          </>
+                        ) : (
+                          <span>Verify &amp; Bind Share</span>
+                        )}
                       </button>
                     </>
                   )}
@@ -1064,7 +1170,16 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pinError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pinError}</p>
+                        <p role="alert" className="text-xs text-rose-400 flex items-start gap-1.5">
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{pinError}</span>
+                        </p>
+                      )}
+                      {hasVerificationError && (
+                        <p role="alert" className="text-xs text-rose-400 flex items-start gap-1.5">
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{verificationError}</span>
+                        </p>
                       )}
                     </div>
                   )}
@@ -1331,7 +1446,16 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pqcError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pqcError}</p>
+                        <p role="alert" className="text-xs text-rose-400 flex items-start gap-1.5">
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{pqcError}</span>
+                        </p>
+                      )}
+                      {hasVerificationError && (
+                        <p role="alert" className="text-xs text-rose-400 flex items-start gap-1.5">
+                          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                          <span>{verificationError}</span>
+                        </p>
                       )}
                     </div>
                   )}
@@ -1467,9 +1591,22 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
           )}
         </div>
       ) : (
-        <div className="rounded-xl bg-emerald-950/20 border border-emerald-800/30 p-3 text-center text-xs text-emerald-300 font-mono flex items-center justify-center gap-2">
-          <Shield className="h-4 w-4 text-emerald-400" />
-          <span>Share Bound & Memory-Locked in RAM</span>
+        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-emerald-300 min-w-0">
+            <Shield className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span className="truncate">
+              {isKeyfileDecrypt ? "Share Loaded & Memory-Locked" : "Share Verified & Memory-Locked"}
+            </span>
+          </div>
+          {onEdit && (
+            <button
+              type="button"
+              onClick={handleDecryptEditClick}
+              className="px-2.5 py-1 text-xs font-medium rounded-md bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-600/80 transition-colors shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            >
+              Edit
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -20,7 +20,7 @@ export function formatCustodianVerificationError(err: unknown, custodianLabel: s
   const raw = extractErrorText(err);
   const lower = raw.toLowerCase();
 
-  const timelockMatch = raw.match(/time-locked until timestamp (\d+)/i);
+  const timelockMatch = raw.match(/time-locked until (?:UTC )?timestamp (\d+)/i);
   if (timelockMatch) {
     const unlockDate = formatUtcTimestamp(Number(timelockMatch[1]));
     return `${custodianLabel} is time-locked until ${unlockDate} and cannot be used yet.`;
@@ -40,7 +40,7 @@ export function formatCustodianVerificationError(err: unknown, custodianLabel: s
     lower.includes("operationerror") ||
     lower.includes("decryption failed")
   ) {
-    return `Incorrect passphrase for ${custodianLabel}. Check your entry and try again.`;
+    return `Incorrect passphrase for ${custodianLabel}. Check for typos and try again.`;
   }
 
   if (
@@ -71,7 +71,7 @@ export function mapDecryptionError(
 
   // 1. Active timelock
   const timelockMatch = rawError.match(
-    /Custodian share (\d+) is time-locked until timestamp (\d+)/i,
+    /Custodian(?: share)? (\d+)(?: share)? is time-locked until (?:UTC )?timestamp (\d+)/i,
   );
   if (timelockMatch) {
     const cid = Number(timelockMatch[1]);
@@ -81,7 +81,7 @@ export function mapDecryptionError(
       title: "Custodian Share Time-Locked",
       message: `${label} is sealed under escrow until ${unlockDate}.`,
       guidance:
-        "Click Change on the highlighted custodian card and use another unlocked custodian if your quorum allows, or wait until the release timestamp.",
+        "Click Edit on the affected custodian card to use another unlocked custodian if your quorum allows, or wait until the release timestamp.",
       affectedCustodianId: cid,
     };
   }
@@ -95,18 +95,26 @@ export function mapDecryptionError(
       title: "Incorrect Custodian Passphrase",
       message: `The passphrase entered for ${matched?.label || targetLabel} could not unlock its share.`,
       guidance:
-        "Click Change on the highlighted custodian card to re-enter the passphrase, then click Retry Decryption.",
+        "Click Edit on the affected custodian card to re-enter the passphrase, or click Reset All Credentials to start fresh.",
       affectedCustodianId: matched?.custodianId,
     };
   }
 
   // 3. ML-KEM / PQC failure
   if (lower.includes("ml-kem") || lower.includes("decapsulat") || lower.includes("pqc")) {
+    const pqcCustodianMatch = rawError.match(/for custodian ([^:]+)/i);
+    const targetLabel = pqcCustodianMatch?.[1]?.trim();
+    const matched = targetLabel
+      ? custodians?.find((c) => c.label.toLowerCase() === targetLabel.toLowerCase())
+      : undefined;
     return {
       title: "Post-Quantum Key Decapsulation Failed",
-      message: "One of the ML-KEM-768 private keys could not decapsulate its custodian share.",
+      message: matched
+        ? `The ML-KEM-768 private key for ${matched.label} could not decapsulate its custodian share.`
+        : "One of the ML-KEM-768 private keys could not decapsulate its custodian share.",
       guidance:
-        "Click Change on the Post-Quantum custodian card, verify you selected the matching .pqc private key, and click Retry Decryption.",
+        "Click Edit on the Post-Quantum custodian card, verify you selected the matching .pqc private key, and try again.",
+      affectedCustodianId: matched?.custodianId,
     };
   }
 
@@ -135,7 +143,7 @@ export function mapDecryptionError(
       message:
         "The reconstructed key could not authenticate the encrypted container payload, or the file was modified or truncated.",
       guidance:
-        "Confirm that the .denc file is intact and that each custodian submitted the share belonging to this container. You can click Change on any card to replace a share, or click Retry Decryption.",
+        "Confirm that the .denc file is intact and that each custodian submitted the share belonging to this container. Click Edit on any card to replace a share, or click Reset All Credentials.",
     };
   }
 

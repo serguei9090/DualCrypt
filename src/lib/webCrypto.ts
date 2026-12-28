@@ -1,10 +1,13 @@
 import type { ContainerHeaderInfo, ExportedShare } from "../types/container";
 import type {
+  DecryptCredentialRequest,
   DecryptResponse,
   EncryptResponse,
   ProgressPayload,
   StartDecryptRequest,
   StartEncryptRequest,
+  VerifyCustodianRequest,
+  VerifyCustodianResponse,
 } from "../types/ipc";
 import { setWasmRuntimeState } from "./capabilities";
 import type { KeyFileParseResult, PqcKeypair } from "./tauri";
@@ -298,6 +301,60 @@ export async function executeWebEncryption(
   }
 }
 
+export function normalizeDecryptCredential(c: DecryptCredentialRequest): {
+  custodian_id: number;
+  passphrase?: string;
+  direct_share?: { id: number; data: number[] };
+  pqc_private_key_base64?: string;
+} {
+  let directShare: { id: number; data: number[] } | undefined;
+  if (c.share_data_json) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(c.share_data_json);
+    } catch {
+      throw new Error(`Invalid key share file format for Custodian ${c.custodian_id}.`);
+    }
+    const obj = parsed as {
+      id?: unknown;
+      data?: unknown;
+      share?: { id?: unknown; data?: unknown };
+    };
+    if (obj && typeof obj.id === "number" && Array.isArray(obj.data)) {
+      directShare = { id: obj.id, data: obj.data as number[] };
+    } else if (obj?.share && typeof obj.share.id === "number" && Array.isArray(obj.share.data)) {
+      directShare = { id: obj.share.id, data: obj.share.data as number[] };
+    } else {
+      throw new Error(`Invalid key share file structure for Custodian ${c.custodian_id}.`);
+    }
+  }
+  return {
+    custodian_id: c.custodian_id,
+    passphrase: c.passphrase,
+    direct_share: directShare,
+    pqc_private_key_base64: c.pqc_private_key_base64,
+  };
+}
+
+export async function verifyWebCustodian(
+  request: VerifyCustodianRequest,
+): Promise<VerifyCustodianResponse> {
+  const dencBytes = request.file_bytes;
+  if (!dencBytes || dencBytes.length < 12) {
+    throw new Error("No binary .denc container payload provided for verification.");
+  }
+  const normalized = normalizeDecryptCredential(request.credential);
+  await ensureWasmReady();
+
+  const dencCopy = new Uint8Array(dencBytes);
+  const credJson = JSON.stringify(normalized);
+  const verified = await utilityWorker.call<boolean>(
+    { op: "verify_custodian", dencBytes: dencCopy, credJson },
+    [dencCopy.buffer],
+  );
+  return { verified };
+}
+
 export async function executeWebDecryption(
   request: StartDecryptRequest,
   onProgress: (payload: ProgressPayload) => void,
@@ -327,27 +384,7 @@ export async function executeWebDecryption(
     phase: "WASM Rust Core: Reconstructing Quorum & Verifying AEAD",
   });
 
-  const normalizedCredentials = request.credentials.map((c) => {
-    let directShare: { id: number; data: number[] } | undefined;
-    if (c.share_data_json) {
-      const parsed = JSON.parse(c.share_data_json);
-      if (parsed && typeof parsed.id === "number" && Array.isArray(parsed.data)) {
-        directShare = { id: parsed.id, data: parsed.data };
-      } else if (
-        parsed?.share &&
-        typeof parsed.share.id === "number" &&
-        Array.isArray(parsed.share.data)
-      ) {
-        directShare = { id: parsed.share.id, data: parsed.share.data };
-      }
-    }
-    return {
-      custodian_id: c.custodian_id,
-      passphrase: c.passphrase,
-      direct_share: directShare,
-      pqc_private_key_base64: c.pqc_private_key_base64,
-    };
-  });
+  const normalizedCredentials = request.credentials.map(normalizeDecryptCredential);
 
   const credsJson = JSON.stringify(normalizedCredentials);
   const dencCopy = new Uint8Array(dencBytes);

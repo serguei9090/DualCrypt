@@ -21,6 +21,7 @@ import { FileDropzone } from "./components/dropzone/FileDropzone";
 import { FileMetadataCard } from "./components/dropzone/FileMetadataCard";
 import { KeyEscrowView } from "./components/escrow/KeyEscrowView";
 import { CompleteDialog } from "./components/execution/CompleteDialog";
+import { ErrorRecoveryBanner } from "./components/execution/ErrorRecoveryBanner";
 import { LiveCryptoProgress } from "./components/execution/LiveCryptoProgress";
 import { AuditHistoryView } from "./components/history/AuditHistoryView";
 import { Header } from "./components/layout/Header";
@@ -32,6 +33,7 @@ import { SettingsTab } from "./components/settings/SettingsTab";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
+import { formatCustodianVerificationError, mapDecryptionError } from "./lib/errorMapper";
 import { logAuditEvent } from "./lib/historyStore";
 import {
   checkPathCollision,
@@ -41,6 +43,7 @@ import {
   getLaunchFile,
   inspectDencFile,
   isTauriEnvironment,
+  verifyCustodianCredential,
 } from "./lib/tauri";
 import { cn, formatBytes } from "./lib/utils";
 import type {
@@ -93,6 +96,7 @@ export const App: React.FC = () => {
   const [decryptFileSize, setDecryptFileSize] = useState<number | null>(null);
   const [decryptRawFile, setDecryptRawFile] = useState<File | null>(null);
   const [containerMetadata, setContainerMetadata] = useState<ContainerHeaderInfo | null>(null);
+  const [decryptDropzoneError, setDecryptDropzoneError] = useState<string | null>(null);
   const [decryptCompletionData, setDecryptCompletionData] = useState<CompletionData | null>(null);
   const [airGapModalCustodian, setAirGapModalCustodian] = useState<CustodianDescriptorInfo | null>(
     null,
@@ -166,16 +170,15 @@ export const App: React.FC = () => {
     }
   };
 
-  // Handle File Selection in Decrypt Mode
+  // Handle File Selection in Decrypt Mode (Atomic: parse header before committing active container state)
   const handleDecryptFileSelected = useCallback(
     async (path: string, name: string, size?: number, fileObj?: File) => {
-      setDecryptFilePath(path);
-      setDecryptFileName(name);
-      setDecryptFileSize(size || null);
-      setDecryptRawFile(fileObj || null);
       setDecryptCompletionData(null);
-      job.setError(null);
-      setErrorTab(null);
+      setDecryptDropzoneError(null);
+      if (errorTab === "decrypt") {
+        job.setError(null);
+        setErrorTab(null);
+      }
 
       try {
         let fileBytes: Uint8Array | undefined;
@@ -183,7 +186,12 @@ export const App: React.FC = () => {
           fileBytes = new Uint8Array(await fileObj.arrayBuffer());
         }
         const meta = await inspectDencFile(path, fileBytes);
+        setDecryptFilePath(path);
+        setDecryptFileName(name);
+        setDecryptFileSize(size || null);
+        setDecryptRawFile(fileObj || null);
         setContainerMetadata(meta);
+        setDecryptDropzoneError(null);
         decryptQuorum.setFromHeaderCustodians(
           meta.threshold_k,
           meta.total_n,
@@ -196,11 +204,67 @@ export const App: React.FC = () => {
           })),
         );
       } catch (err) {
-        setErrorTab("decrypt");
-        job.setError(`Failed to parse .denc header: ${String(err)}`);
+        setDecryptFilePath(null);
+        setDecryptFileName(null);
+        setDecryptFileSize(null);
+        setDecryptRawFile(null);
+        setContainerMetadata(null);
+        decryptQuorum.resetVerification();
+        const mapped = mapDecryptionError(`Failed to parse .denc header: ${String(err)}`);
+        setDecryptDropzoneError(
+          `"${name}" could not be loaded. ${mapped.message} ${mapped.guidance}`,
+        );
       }
     },
-    [job, decryptQuorum],
+    [job, decryptQuorum, errorTab],
+  );
+
+  // Upfront per-custodian verification against the parsed .denc container header
+  const handleVerifyAndSubmitDecryptCredential = useCallback(
+    async (data: {
+      custodianId: number;
+      passphrase?: string;
+      keyFileContent?: string;
+      pqcPrivateKeyBase64?: string;
+      publicKeyBase64?: string;
+      authType: AuthType;
+      label?: string;
+    }) => {
+      if (!decryptFilePath || !containerMetadata) return;
+      const targetCustodian = decryptQuorum.custodians.find(
+        (c) => c.custodianId === data.custodianId,
+      );
+      const custodianLabel = targetCustodian?.label || `Custodian ${data.custodianId}`;
+
+      decryptQuorum.setCustodianVerifying(data.custodianId, true);
+      try {
+        let fileBytes: Uint8Array | undefined;
+        if (!isTauriEnvironment() && decryptRawFile) {
+          fileBytes = new Uint8Array(await decryptRawFile.arrayBuffer());
+        }
+
+        await verifyCustodianCredential({
+          input_path: decryptFilePath,
+          credential: {
+            custodian_id: data.custodianId,
+            passphrase: data.passphrase,
+            share_data_json: data.keyFileContent,
+            pqc_private_key_base64: data.pqcPrivateKeyBase64,
+          },
+          file_bytes: fileBytes,
+        });
+
+        decryptQuorum.handleCredentialSubmit(data);
+        if (errorTab === "decrypt") {
+          job.setError(null);
+          setErrorTab(null);
+        }
+      } catch (err) {
+        const friendlyMessage = formatCustodianVerificationError(err, custodianLabel);
+        decryptQuorum.setCustodianError(data.custodianId, friendlyMessage);
+      }
+    },
+    [decryptFilePath, decryptRawFile, containerMetadata, decryptQuorum, errorTab, job],
   );
 
   // Detect CLI file double-click from Windows Explorer file associations
@@ -566,6 +630,7 @@ export const App: React.FC = () => {
     setDecryptFileSize(null);
     setDecryptRawFile(null);
     setContainerMetadata(null);
+    setDecryptDropzoneError(null);
     setDecryptCompletionData(null);
     setAirGapModalCustodian(null);
     setCollisionState({
@@ -636,21 +701,28 @@ export const App: React.FC = () => {
           ))}
 
         {/* Error Alert */}
-        {showErrorBanner && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
-            <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
-            <div className="flex-1 font-mono">{job.error}</div>
-            <button
-              type="button"
-              onClick={() => {
-                job.setError(null);
-                setErrorTab(null);
-              }}
-              className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
-            >
-              Dismiss
-            </button>
-          </div>
+        {showErrorBanner && job.error && (
+          <ErrorRecoveryBanner
+            rawError={job.error}
+            mappedError={
+              errorTab === "decrypt"
+                ? mapDecryptionError(job.error, decryptQuorum.custodians)
+                : undefined
+            }
+            onResetCredentials={
+              errorTab === "decrypt" && containerMetadata
+                ? () => {
+                    decryptQuorum.resetVerification();
+                    job.setError(null);
+                    setErrorTab(null);
+                  }
+                : undefined
+            }
+            onDismiss={() => {
+              job.setError(null);
+              setErrorTab(null);
+            }}
+          />
         )}
 
         {/* Live Streaming Execution */}
@@ -976,6 +1048,7 @@ export const App: React.FC = () => {
                     selectedFileName={decryptFileName}
                     selectedFileSize={decryptFileSize}
                     acceptDencOnly={true}
+                    error={decryptDropzoneError}
                   />
 
                   {containerMetadata && (
@@ -1006,7 +1079,10 @@ export const App: React.FC = () => {
                         <CustodianGrid
                           custodians={decryptQuorum.custodians}
                           mode="decrypt_unlock"
-                          onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
+                          resetKey={decryptQuorum.resetKey}
+                          onCredentialSubmit={handleVerifyAndSubmitDecryptCredential}
+                          onEditCustodian={decryptQuorum.handleClearCustodian}
+                          onClearCustodianError={(id) => decryptQuorum.setCustodianError(id, null)}
                           onAirGapClick={(id) => {
                             const c = containerMetadata?.custodians.find(
                               (x) => x.custodian_id === id,
@@ -1025,12 +1101,12 @@ export const App: React.FC = () => {
                           containerMetadata={containerMetadata}
                           fileName={decryptFileName || "Container"}
                           onResponseReceived={(resp) => {
-                            decryptQuorum.handleCredentialSubmit({
+                            handleVerifyAndSubmitDecryptCredential({
                               custodianId: resp.custodianId,
                               passphrase: resp.passphrase,
                               keyFileContent: resp.shareDataJson,
                               pqcPrivateKeyBase64: resp.pqcPrivateKeyBase64,
-                              authType: "passphrase",
+                              authType: airGapModalCustodian.auth_type,
                             });
                           }}
                         />

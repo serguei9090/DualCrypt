@@ -1,5 +1,5 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { File, FolderOpen, Loader2, UploadCloud } from "lucide-react";
+import { AlertTriangle, File, FolderOpen, Loader2, UploadCloud } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { isTauriEnvironment } from "../../lib/tauri";
@@ -10,6 +10,7 @@ interface FileDropzoneProps {
   selectedFileName?: string | null;
   selectedFileSize?: number | null;
   acceptDencOnly?: boolean;
+  error?: string | null;
 }
 
 interface WebkitFileEntry {
@@ -69,6 +70,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
   selectedFileName,
   selectedFileSize,
   acceptDencOnly = false,
+  error = null,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isPackagingFolder, setIsPackagingFolder] = useState(false);
@@ -277,9 +279,11 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
         "group relative w-full flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all duration-300",
         isDragging
           ? "border-cyan-400 bg-cyan-950/30 shadow-[0_0_30px_rgba(6,182,212,0.2)]"
-          : selectedFileName
-            ? "border-emerald-500/50 bg-emerald-950/10"
-            : "border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900/60",
+          : error
+            ? "border-rose-500/60 bg-rose-950/20 shadow-[0_0_25px_rgba(244,63,94,0.12)]"
+            : selectedFileName
+              ? "border-emerald-500/50 bg-emerald-950/10"
+              : "border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900/60",
       )}
     >
       <input
@@ -293,6 +297,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
           if (file) {
             onFileSelected(file.name, file.name, file.size, file);
           }
+          e.target.value = "";
         }}
       />
       <div
@@ -300,13 +305,17 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
           "mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border transition-all duration-300",
           isPackagingFolder
             ? "border-cyan-500/50 bg-cyan-500/20 text-cyan-400 animate-spin"
-            : selectedFileName
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
-              : "border-slate-700 bg-slate-800 text-slate-400 group-hover:border-cyan-500/50 group-hover:bg-cyan-500/10 group-hover:text-cyan-400",
+            : error
+              ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+              : selectedFileName
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                : "border-slate-700 bg-slate-800 text-slate-400 group-hover:border-cyan-500/50 group-hover:bg-cyan-500/10 group-hover:text-cyan-400",
         )}
       >
         {isPackagingFolder ? (
           <Loader2 className="h-7 w-7" />
+        ) : error ? (
+          <AlertTriangle className="h-7 w-7" />
         ) : selectedFileName ? (
           <File className="h-7 w-7" />
         ) : (
@@ -322,6 +331,23 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
           <p className="text-xs text-slate-400">
             Packaging files for zero-knowledge threshold encryption
           </p>
+        </div>
+      ) : error ? (
+        <div role="alert" className="space-y-3 max-w-lg">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-rose-300">Invalid DualCrypt Container</p>
+            <p className="text-xs text-rose-200/90 leading-relaxed">{error}</p>
+          </div>
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={handlePickFile}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-500/40 bg-rose-500/15 hover:bg-rose-500/25 text-xs font-semibold text-rose-100 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-rose-300" />
+              <span>Choose Another File</span>
+            </button>
+          </div>
         </div>
       ) : selectedFileName ? (
         <div className="space-y-3">

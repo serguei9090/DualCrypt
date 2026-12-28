@@ -407,7 +407,7 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
                 if let Some(&unlock_time) = timelocks.get(&cred.custodian_id) {
                     if now_utc < unlock_time {
                         return Err(format!(
-                            "Custodian {} share is time-locked until UTC timestamp {} (current: {})",
+                            "Custodian share {} is time-locked until timestamp {} (current time: {})",
                             cred.custodian_id, unlock_time, now_utc
                         ));
                     }
@@ -441,20 +441,21 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
                 let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&pass_key));
                 let share_nonce = Nonce::from_slice(&descriptor.salt[0..12]);
 
-                let decrypted_json = cipher
-                    .decrypt(
-                        share_nonce,
-                        Payload {
-                            msg: &descriptor.encrypted_share,
-                            aad: &descriptor.salt,
-                        },
-                    )
-                    .map_err(|_| format!("Invalid passphrase for custodian {}", descriptor.label))?;
-
+                let decrypted_json_res = cipher.decrypt(
+                    share_nonce,
+                    Payload {
+                        msg: &descriptor.encrypted_share,
+                        aad: &descriptor.salt,
+                    },
+                );
                 pass_key.zeroize();
 
-                let share: SecretShare = serde_json::from_slice(&decrypted_json)
-                    .map_err(|e| format!("Parse share JSON failed: {e}"))?;
+                let mut decrypted_json = decrypted_json_res
+                    .map_err(|_| format!("Invalid passphrase for custodian {}", descriptor.label))?;
+
+                let share_res: Result<SecretShare, _> = serde_json::from_slice(&decrypted_json);
+                decrypted_json.zeroize();
+                let share = share_res.map_err(|e| format!("Parse share JSON failed: {e}"))?;
                 recovered_shares.push(share);
             } else if descriptor.auth_type == AuthType::PostQuantum {
                 let priv_key_b64 = cred.pqc_private_key_base64.as_deref().ok_or_else(|| {
@@ -463,10 +464,10 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
 
                 let pqc_share: PqcEncryptedShare =
                     serde_json::from_slice(&descriptor.encrypted_share)
-                        .map_err(|e| format!("Parse PQC share error: {e}"))?;
+                        .map_err(|e| format!("Parse PQC share error for custodian {}: {e}", descriptor.label))?;
 
                 let share = decapsulate_share_ml_kem(priv_key_b64, &pqc_share)
-                    .map_err(|e| format!("ML-KEM Decapsulation error: {e}"))?;
+                    .map_err(|e| format!("ML-KEM decapsulation failed for custodian {}: {e}", descriptor.label))?;
                 recovered_shares.push(share);
             }
         }
@@ -512,6 +513,16 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
     recovered_shares.zeroize();
 
     Ok(decrypted_output)
+}
+
+fn verify_custodian_internal(denc_bytes: &[u8], cred_json: &str) -> Result<bool, String> {
+    let cred: CustodianCredential = serde_json::from_str(cred_json)
+        .map_err(|e| format!("Invalid custodian credential JSON: {e}"))?;
+    let mut reader = BufReader::new(denc_bytes);
+    let now_utc = current_utc_timestamp();
+    denc_core::verify_custodian_credential_stream(&mut reader, cred, now_utc)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 fn encrypt_share_keyfile_internal(share_json: &str, pin: Option<&str>) -> Result<String, String> {
@@ -690,6 +701,11 @@ pub fn wasm_decrypt_payload(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
 }
 
 #[wasm_bindgen]
+pub fn wasm_verify_custodian(denc_bytes: &[u8], cred_json: &str) -> Result<bool, JsValue> {
+    verify_custodian_internal(denc_bytes, cred_json).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
 pub fn wasm_encrypt_share_keyfile(share_json: &str, pin: Option<String>) -> Result<String, JsValue> {
     encrypt_share_keyfile_internal(share_json, pin.as_deref()).map_err(|e| JsValue::from_str(&e))
 }
@@ -860,6 +876,118 @@ mod tests {
         assert_eq!(
             unlocked_pqc.pqc_private_key_base64.as_deref(),
             Some(kem_kp.private_key_base64.as_str())
+        );
+    }
+
+    #[test]
+    fn test_wasm_verify_custodian_upfront_and_error_attribution() {
+        let kem_kp = generate_ml_kem_keypair().expect("ML-KEM keygen failed");
+        let wrong_kem_kp = generate_ml_kem_keypair().expect("ML-KEM keygen failed");
+
+        let payload = b"WASM upfront verification test";
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 3,
+            chunk_size: Some(4096),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Custodian 1".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("WasmValidPass#2026".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Custodian 2".to_string(),
+                    auth_type: AuthType::PostQuantum,
+                    passphrase: None,
+                    public_key_base64: Some(kem_kp.public_key_base64.clone()),
+                },
+                CustodianInput {
+                    custodian_id: 3,
+                    label: "Custodian 3".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: None,
+        };
+
+        let enc = encrypt_payload_internal(payload, &serde_json::to_string(&params).unwrap())
+            .expect("WASM encrypt failed");
+        let share3 = enc
+            .exported_shares
+            .iter()
+            .find(|s| s.custodian_id == 3)
+            .and_then(|s| s.share.clone())
+            .expect("Expected custodian 3 share");
+
+        // Valid passphrase
+        let valid_pass = serde_json::to_string(&CustodianCredential {
+            custodian_id: 1,
+            passphrase: Some("WasmValidPass#2026".to_string()),
+            direct_share: None,
+            pqc_private_key_base64: None,
+        })
+        .unwrap();
+        assert_eq!(
+            verify_custodian_internal(&enc.encrypted_bytes, &valid_pass).unwrap(),
+            true
+        );
+
+        // Wrong passphrase -> attributed to Custodian 1
+        let wrong_pass = serde_json::to_string(&CustodianCredential {
+            custodian_id: 1,
+            passphrase: Some("WrongPass".to_string()),
+            direct_share: None,
+            pqc_private_key_base64: None,
+        })
+        .unwrap();
+        let err = verify_custodian_internal(&enc.encrypted_bytes, &wrong_pass)
+            .expect_err("Wrong passphrase must fail");
+        assert!(err.contains("Invalid passphrase for custodian Custodian 1"));
+
+        // Valid PQC key
+        let valid_pqc = serde_json::to_string(&CustodianCredential {
+            custodian_id: 2,
+            passphrase: None,
+            direct_share: None,
+            pqc_private_key_base64: Some(kem_kp.private_key_base64.clone()),
+        })
+        .unwrap();
+        assert_eq!(
+            verify_custodian_internal(&enc.encrypted_bytes, &valid_pqc).unwrap(),
+            true
+        );
+
+        // Wrong PQC key -> attributed to Custodian 2
+        let wrong_pqc = serde_json::to_string(&CustodianCredential {
+            custodian_id: 2,
+            passphrase: None,
+            direct_share: None,
+            pqc_private_key_base64: Some(wrong_kem_kp.private_key_base64.clone()),
+        })
+        .unwrap();
+        let err = verify_custodian_internal(&enc.encrypted_bytes, &wrong_pqc)
+            .expect_err("Wrong PQC key must fail");
+        assert!(err.contains("ML-KEM decapsulation failed for custodian Custodian 2"));
+
+        // Valid keyfile share
+        let valid_kf = serde_json::to_string(&CustodianCredential {
+            custodian_id: 3,
+            passphrase: None,
+            direct_share: Some(share3),
+            pqc_private_key_base64: None,
+        })
+        .unwrap();
+        assert_eq!(
+            verify_custodian_internal(&enc.encrypted_bytes, &valid_kf).unwrap(),
+            true
         );
     }
 }
