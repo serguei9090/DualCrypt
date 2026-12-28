@@ -340,3 +340,24 @@ export async function checkPathCollision(targetPath: string): Promise<CollisionC
   }
   return await invoke<CollisionCheckResult>("check_path_collision", { targetPath });
 }
+
+export interface StagedPathInfo {
+  path: string;
+  name: string;
+  is_directory: boolean;
+  size_bytes: number;
+  file_count: number;
+}
+
+export async function inspectInputPaths(paths: string[]): Promise<StagedPathInfo[]> {
+  if (!isTauriEnvironment()) {
+    return paths.map((p) => ({
+      path: p,
+      name: p.split(/[\\/]/).pop() || p,
+      is_directory: false,
+      size_bytes: 0,
+      file_count: 1,
+    }));
+  }
+  return await invoke<StagedPathInfo[]>("inspect_input_paths", { paths });
+}

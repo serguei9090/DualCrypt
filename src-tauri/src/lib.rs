@@ -1,7 +1,7 @@
 pub mod commands;
 pub mod state;
 
-use commands::app::{check_path_collision, get_cli_launch_file};
+use commands::app::{check_path_collision, get_cli_launch_file, inspect_input_paths};
 use commands::decrypt::{cancel_active_job, start_decryption};
 use commands::email::{
     load_smtp_config, save_smtp_config, send_custodian_key_email, test_smtp_connection,
@@ -30,6 +30,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_cli_launch_file,
             check_path_collision,
+            inspect_input_paths,
             inspect_denc_file,
             start_encryption,
             start_decryption,

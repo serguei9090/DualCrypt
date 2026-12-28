@@ -34,6 +34,13 @@ import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
 import { logAuditEvent } from "./lib/historyStore";
 import {
+  buildWebEncryptionPayload,
+  getDefaultBundleName,
+  mergeStagedItems,
+  normalizeBundleFilename,
+  type StagedItem,
+} from "./lib/stagingQueue";
+import {
   checkPathCollision,
   executeDecryption,
   executeEncryption,
@@ -65,11 +72,10 @@ interface CompletionData {
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("encrypt");
 
-  // Encrypt Tab Workflow State
-  const [encryptFilePath, setEncryptFilePath] = useState<string | null>(null);
-  const [encryptFileName, setEncryptFileName] = useState<string | null>(null);
-  const [encryptFileSize, setEncryptFileSize] = useState<number | null>(null);
-  const [encryptRawFile, setEncryptRawFile] = useState<File | null>(null);
+  // Encrypt Tab Workflow State (Multi-item staging queue)
+  const [stagedItems, setStagedItems] = useState<StagedItem[]>([]);
+  const [bundleName, setBundleName] = useState<string>("");
+  const [bundleNameEdited, setBundleNameEdited] = useState<boolean>(false);
   const [encryptCompletionData, setEncryptCompletionData] = useState<CompletionData | null>(null);
   const [encryptSavedStatus, setEncryptSavedStatus] = useState<Record<number, string>>({});
   const [encryptZipSavedPath, setEncryptZipSavedPath] = useState<string | null>(null);
@@ -151,20 +157,69 @@ export const App: React.FC = () => {
     }
   };
 
-  // Handle File Selection in Encrypt Mode
-  const handleEncryptFileSelected = (path: string, name: string, size?: number, fileObj?: File) => {
-    setEncryptFilePath(path);
-    setEncryptFileName(name);
-    setEncryptFileSize(size || null);
-    setEncryptRawFile(fileObj || null);
+  // Derived Encrypt Staging Metadata
+  const totalStagedSize = stagedItems.reduce((acc, item) => acc + (item.size || 0), 0);
+  const effectiveEncryptNames =
+    stagedItems.length === 1
+      ? {
+          baseName: stagedItems[0].name,
+          containerFilename: `${stagedItems[0].name}.denc`,
+        }
+      : normalizeBundleFilename(bundleName || getDefaultBundleName(stagedItems));
+
+  // Handle Items Added to Staging Queue in Encrypt Mode
+  const handleAddStagedItems = useCallback(
+    (incoming: StagedItem[]) => {
+      if (incoming.length === 0) return;
+      setStagedItems((prev) => {
+        const next = mergeStagedItems(prev, incoming);
+        if (!bundleNameEdited) {
+          setBundleName(getDefaultBundleName(next));
+        }
+        return next;
+      });
+      setEncryptCompletionData(null);
+      setEncryptSavedStatus({});
+      setEncryptZipSavedPath(null);
+      if (errorTab === "encrypt") {
+        job.setError(null);
+        setErrorTab(null);
+      }
+    },
+    [bundleNameEdited, errorTab, job],
+  );
+
+  const handleRemoveStagedItem = useCallback(
+    (id: string) => {
+      setStagedItems((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        if (next.length === 0) {
+          setBundleName("");
+          setBundleNameEdited(false);
+        } else if (!bundleNameEdited) {
+          setBundleName(getDefaultBundleName(next));
+        }
+        return next;
+      });
+    },
+    [bundleNameEdited],
+  );
+
+  const handleClearStagedItems = useCallback(() => {
+    setStagedItems([]);
+    setBundleName("");
+    setBundleNameEdited(false);
     setEncryptCompletionData(null);
-    setEncryptSavedStatus({});
-    setEncryptZipSavedPath(null);
     if (errorTab === "encrypt") {
       job.setError(null);
       setErrorTab(null);
     }
-  };
+  }, [errorTab, job]);
+
+  const handleBundleNameChange = useCallback((value: string) => {
+    setBundleName(value);
+    setBundleNameEdited(true);
+  }, []);
 
   // Handle File Selection in Decrypt Mode
   const handleDecryptFileSelected = useCallback(
@@ -221,12 +276,15 @@ export const App: React.FC = () => {
 
   // Execute Encryption
   const handleStartEncryption = async () => {
-    if (!encryptFilePath || !encryptFileName) return;
+    if (stagedItems.length === 0) return;
 
-    let outputPath = `${encryptFilePath}.denc`;
+    const { baseName, containerFilename } = effectiveEncryptNames;
+    const isMultiOrFolder = stagedItems.length > 1 || stagedItems[0].kind === "folder";
+
+    let outputPath = containerFilename;
     if (isTauriEnvironment()) {
       const selected = await save({
-        defaultPath: `${encryptFileName}.denc`,
+        defaultPath: containerFilename,
         filters: [{ name: "DualCrypt Encrypted Container", extensions: ["denc"] }],
       });
       if (!selected) return;
@@ -247,13 +305,49 @@ export const App: React.FC = () => {
       const hasTimelocks = Object.keys(timelocksMap).length > 0;
 
       let fileBytes: Uint8Array | undefined;
-      if (!isTauriEnvironment() && encryptRawFile) {
-        fileBytes = new Uint8Array(await encryptRawFile.arrayBuffer());
+      let isArchivePayload = isMultiOrFolder;
+      if (!isTauriEnvironment()) {
+        if (isMultiOrFolder) {
+          job.updateProgress({
+            job_id: "encrypt-job",
+            bytes_processed: 0,
+            total_bytes: Math.max(totalStagedSize, 1),
+            percentage: 5,
+            throughput_bytes_per_sec: 0,
+            eta_seconds: 0,
+            phase: "Packaging USTAR Bundle in Browser",
+          });
+        }
+        const webPayload = await buildWebEncryptionPayload(stagedItems);
+        fileBytes = webPayload.bytes;
+        isArchivePayload = webPayload.isArchive;
       }
+
+      const inputPaths = stagedItems.map((item) => item.path);
+      const manifestPayload =
+        enableManifest || hasTimelocks
+          ? {
+              classification: manifestClassification,
+              purpose: manifestPurpose.trim() || undefined,
+              organization: manifestOrganization.trim() || undefined,
+              created_at_utc: Math.floor(Date.now() / 1000),
+              original_filename: baseName,
+              is_directory: isArchivePayload ? true : undefined,
+              custodian_timelocks: hasTimelocks ? timelocksMap : undefined,
+            }
+          : isArchivePayload
+            ? {
+                classification: "UNCLASSIFIED",
+                created_at_utc: Math.floor(Date.now() / 1000),
+                original_filename: baseName,
+                is_directory: true,
+              }
+            : undefined;
 
       const res = await executeEncryption(
         {
-          input_path: encryptFilePath,
+          input_path: isTauriEnvironment() ? inputPaths[0] : baseName,
+          input_paths: isTauriEnvironment() ? inputPaths : undefined,
           output_path: outputPath,
           cipher: encryptQuorum.cipher,
           threshold_k: encryptQuorum.thresholdK,
@@ -271,17 +365,7 @@ export const App: React.FC = () => {
               : undefined,
           author_label:
             enableAuthorSignature && authorLabel.trim() ? authorLabel.trim() : undefined,
-          manifest:
-            enableManifest || hasTimelocks
-              ? {
-                  classification: manifestClassification,
-                  purpose: manifestPurpose.trim() || undefined,
-                  organization: manifestOrganization.trim() || undefined,
-                  created_at_utc: Math.floor(Date.now() / 1000),
-                  original_filename: encryptFileName,
-                  custodian_timelocks: hasTimelocks ? timelocksMap : undefined,
-                }
-              : undefined,
+          manifest: manifestPayload,
           file_bytes: fileBytes,
         },
         job.updateProgress,
@@ -289,8 +373,6 @@ export const App: React.FC = () => {
 
       job.finishJob();
       setActiveJobTab(null);
-
-      const containerName = `${encryptFileName}.denc`;
 
       // In browser mode, auto-download .denc container
       if (!isTauriEnvironment() && res.encrypted_bytes) {
@@ -300,7 +382,7 @@ export const App: React.FC = () => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = containerName;
+        a.download = containerFilename;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -313,18 +395,18 @@ export const App: React.FC = () => {
         title: "Encryption & Quorum Split Completed",
         message: isTauriEnvironment()
           ? `Successfully encrypted to ${outputPath.split(/[\\/]/).pop()}`
-          : `Successfully encrypted and downloaded ${containerName}`,
+          : `Successfully encrypted and downloaded ${containerFilename}`,
         bytes: res.bytes_encrypted,
         shares: res.exported_shares,
-        containerFilename: containerName,
+        containerFilename,
         containerBytes: res.encrypted_bytes,
         isDecryption: false,
       });
 
       logAuditEvent({
         action: "encrypt",
-        filename: encryptFileName,
-        fileSizeFormatted: formatBytes(encryptFileSize || res.bytes_encrypted),
+        filename: baseName,
+        fileSizeFormatted: formatBytes(totalStagedSize || res.bytes_encrypted),
         rawSizeBytes: res.bytes_encrypted,
         custodianCount: encryptQuorum.totalN,
         thresholdK: encryptQuorum.thresholdK,
@@ -544,10 +626,9 @@ export const App: React.FC = () => {
   };
 
   const handleResetEncrypt = () => {
-    setEncryptFilePath(null);
-    setEncryptFileName(null);
-    setEncryptFileSize(null);
-    setEncryptRawFile(null);
+    setStagedItems([]);
+    setBundleName("");
+    setBundleNameEdited(false);
     setEncryptCompletionData(null);
     setEncryptSavedStatus({});
     setEncryptZipSavedPath(null);
@@ -588,7 +669,9 @@ export const App: React.FC = () => {
   const activeJobFileName =
     activeJobTab === "decrypt"
       ? decryptFileName || "Active Payload"
-      : encryptFileName || "Active Payload";
+      : stagedItems.length > 0
+        ? effectiveEncryptNames.baseName
+        : "Active Payload";
 
   const showErrorBanner = !!job.error && (!errorTab || errorTab === activeTab);
 
@@ -693,20 +776,23 @@ export const App: React.FC = () => {
                       isOpen={!!enrollmentQrShare}
                       onClose={() => setEnrollmentQrShare(null)}
                       share={enrollmentQrShare}
-                      fileName={encryptFileName || "Vault"}
+                      fileName={stagedItems.length > 0 ? effectiveEncryptNames.baseName : "Vault"}
                     />
                   )}
                 </>
               ) : (
                 <div className="space-y-6">
                   <FileDropzone
-                    onFileSelected={handleEncryptFileSelected}
-                    selectedFileName={encryptFileName}
-                    selectedFileSize={encryptFileSize}
+                    stagedItems={stagedItems}
+                    bundleName={bundleName}
+                    onBundleNameChange={handleBundleNameChange}
+                    onItemsAdded={handleAddStagedItems}
+                    onRemoveItem={handleRemoveStagedItem}
+                    onClearItems={handleClearStagedItems}
                     acceptDencOnly={false}
                   />
 
-                  {encryptFilePath && (
+                  {stagedItems.length > 0 && (
                     <>
                       <QuorumConfigurator
                         thresholdK={encryptQuorum.thresholdK}

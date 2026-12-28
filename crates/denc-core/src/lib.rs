@@ -19,10 +19,12 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sss::{combine_shares, split_secret, SecretShare};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use zeroize::Zeroize;
 
@@ -150,6 +152,289 @@ pub fn inspect_container<P: AsRef<Path>>(path: P) -> Result<HeaderInspection, De
     let file = File::open(path)?;
     let mut reader = BufReader::new(file);
     inspect_stream(&mut reader)
+}
+
+/// Normalizes a relative archive path by stripping root prefixes, `.`, and `..` segments
+/// to prevent path traversal during TAR extraction.
+pub fn normalize_relative_archive_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(part) => {
+                if !part.is_empty() {
+                    normalized.push(part);
+                }
+            }
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir => {}
+        }
+    }
+    normalized
+}
+
+/// Applies deterministic suffix disambiguation (e.g. `report (2).pdf`, `folder (2)`)
+/// when two staged root items share the same basename.
+pub fn disambiguate_archive_name(
+    raw_name: &str,
+    is_dir: bool,
+    used_lower: &mut HashSet<String>,
+) -> String {
+    let cleaned = raw_name
+        .trim()
+        .replace(['/', '\\'], "_")
+        .trim_matches('.')
+        .to_string();
+    let base = if cleaned.is_empty() {
+        if is_dir {
+            "folder".to_string()
+        } else {
+            "file".to_string()
+        }
+    } else {
+        cleaned
+    };
+
+    if used_lower.insert(base.to_lowercase()) {
+        return base;
+    }
+
+    let (stem, ext) = if is_dir {
+        (base.as_str(), "")
+    } else {
+        match base.rfind('.') {
+            Some(idx) if idx > 0 => (&base[..idx], &base[idx..]),
+            _ => (base.as_str(), ""),
+        }
+    };
+
+    let mut counter = 2usize;
+    loop {
+        let candidate = format!("{stem} ({counter}){ext}");
+        if used_lower.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+fn deduplicate_input_paths<P: AsRef<Path>>(paths: &[P]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut deduped = Vec::with_capacity(paths.len());
+    for p in paths {
+        let path_ref = p.as_ref();
+        let canonical = std::fs::canonicalize(path_ref).unwrap_or_else(|_| path_ref.to_path_buf());
+        if seen.insert(canonical) {
+            deduped.push(path_ref.to_path_buf());
+        }
+    }
+    deduped
+}
+
+fn append_directory_recursive<W: Write>(
+    tar_builder: &mut tar::Builder<W>,
+    src_dir: &Path,
+    archive_prefix: &Path,
+) -> Result<(), DencError> {
+    let safe_prefix = normalize_relative_archive_path(archive_prefix);
+    if !safe_prefix.as_os_str().is_empty() {
+        tar_builder
+            .append_dir(&safe_prefix, src_dir)
+            .map_err(DencError::Io)?;
+    }
+
+    let mut entries: Vec<_> = std::fs::read_dir(src_dir)
+        .map_err(DencError::Io)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(DencError::Io)?;
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let entry_path = entry.path();
+        let file_type = entry.file_type().map_err(DencError::Io)?;
+        let entry_name = entry.file_name();
+        let child_archive_path = normalize_relative_archive_path(&safe_prefix.join(&entry_name));
+        if child_archive_path.as_os_str().is_empty() {
+            continue;
+        }
+
+        if file_type.is_dir() {
+            append_directory_recursive(tar_builder, &entry_path, &child_archive_path)?;
+        } else if file_type.is_file() {
+            tar_builder
+                .append_path_with_name(&entry_path, &child_archive_path)
+                .map_err(DencError::Io)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Packages multiple files and recursive directories into a single POSIX USTAR TAR archive stream.
+/// Deduplicates identical source paths, disambiguates colliding root basenames (e.g. `report (2).pdf`),
+/// and normalizes all archive paths to prevent path traversal.
+pub fn pack_paths_to_tar<P: AsRef<Path>, W: Write>(
+    paths: &[P],
+    writer: &mut W,
+) -> Result<(), DencError> {
+    let deduped = deduplicate_input_paths(paths);
+    let mut tar_builder = tar::Builder::new(writer);
+    let mut used_names = HashSet::new();
+
+    for path in deduped {
+        let metadata = std::fs::metadata(&path).map_err(DencError::Io)?;
+        let is_dir = metadata.is_dir();
+        let raw_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| {
+                if is_dir {
+                    "folder".to_string()
+                } else {
+                    "file".to_string()
+                }
+            });
+
+        let archive_root_name = disambiguate_archive_name(&raw_name, is_dir, &mut used_names);
+        let safe_root = normalize_relative_archive_path(Path::new(&archive_root_name));
+
+        if is_dir {
+            append_directory_recursive(&mut tar_builder, &path, &safe_root)?;
+        } else if metadata.is_file() {
+            tar_builder
+                .append_path_with_name(&path, &safe_root)
+                .map_err(DencError::Io)?;
+        }
+    }
+
+    tar_builder.finish().map_err(DencError::Io)?;
+    Ok(())
+}
+
+fn estimate_dir_tar_size(dir: &Path) -> u64 {
+    let mut total = 512u64; // directory header
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_dir() {
+                    total = total.saturating_add(estimate_dir_tar_size(&path));
+                } else if ft.is_file() {
+                    if let Ok(meta) = entry.metadata() {
+                        let padded = meta.len().div_ceil(512) * 512;
+                        total = total.saturating_add(512).saturating_add(padded);
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+fn estimate_paths_tar_size(paths: &[PathBuf]) -> u64 {
+    let mut total = 1024u64; // 2 zero end-of-archive blocks
+    for path in paths {
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.is_dir() {
+                total = total.saturating_add(estimate_dir_tar_size(path));
+            } else if meta.is_file() {
+                let padded = meta.len().div_ceil(512) * 512;
+                total = total.saturating_add(512).saturating_add(padded);
+            }
+        }
+    }
+    total
+}
+
+struct ChannelWriter {
+    tx: SyncSender<Vec<u8>>,
+    buf: Vec<u8>,
+}
+
+impl ChannelWriter {
+    const CHUNK_CAP: usize = 64 * 1024;
+
+    fn new(tx: SyncSender<Vec<u8>>) -> Self {
+        Self {
+            tx,
+            buf: Vec::with_capacity(Self::CHUNK_CAP),
+        }
+    }
+
+    fn flush_buf(&mut self) -> std::io::Result<()> {
+        if !self.buf.is_empty() {
+            let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(Self::CHUNK_CAP));
+            self.tx
+                .send(chunk)
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "reader closed"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Write for ChannelWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            let space = Self::CHUNK_CAP - self.buf.len();
+            let take = remaining.len().min(space);
+            self.buf.extend_from_slice(&remaining[..take]);
+            remaining = &remaining[take..];
+            if self.buf.len() >= Self::CHUNK_CAP {
+                self.flush_buf()?;
+            }
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flush_buf()
+    }
+}
+
+impl Drop for ChannelWriter {
+    fn drop(&mut self) {
+        let _ = self.flush_buf();
+    }
+}
+
+struct ChannelReader {
+    rx: Receiver<Vec<u8>>,
+    current: Vec<u8>,
+    pos: usize,
+}
+
+impl ChannelReader {
+    fn new(rx: Receiver<Vec<u8>>) -> Self {
+        Self {
+            rx,
+            current: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for ChannelReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        while self.pos >= self.current.len() {
+            match self.rx.recv() {
+                Ok(chunk) => {
+                    self.current = chunk;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let avail = self.current.len() - self.pos;
+        let to_copy = avail.min(out.len());
+        out[..to_copy].copy_from_slice(&self.current[self.pos..self.pos + to_copy]);
+        self.pos += to_copy;
+        Ok(to_copy)
+    }
 }
 
 /// Packages a directory recursively into a TAR archive stream
@@ -412,9 +697,12 @@ pub fn encrypt_stream<R: Read, W: Write, F: FnMut(u64, u64)>(
     result
 }
 
-/// High-level function to encrypt a file or entire directory with dual/threshold custody
-pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
-    input_path: P1,
+/// High-level function to encrypt one or more files and/or directories with dual/threshold custody.
+/// - Single regular file: encrypts the raw file directly without TAR wrapping.
+/// - Single directory or multiple items: streams a POSIX USTAR archive directly into `encrypt_stream`
+///   without duplicating source files into a staging directory or temporary TAR file.
+pub fn encrypt_paths<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
+    input_paths: &[P1],
     output_path: P2,
     mut params: EncryptionParams,
     progress_cb: F,
@@ -428,65 +716,141 @@ pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
         )));
     }
 
-    let input_path_ref = input_path.as_ref();
-    let is_dir = input_path_ref.is_dir();
-    let original_name = input_path_ref
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string());
-
-    let (real_input_path, _temp_tar_guard) = if is_dir {
-        let temp_tar = tempfile::Builder::new()
-            .prefix("dual_archive_")
-            .suffix(".tar")
-            .tempfile()?;
-        {
-            let file = File::create(temp_tar.path())?;
-            let mut tar_writer = BufWriter::new(file);
-            pack_directory_to_tar(input_path_ref, &mut tar_writer)?;
-            tar_writer.flush()?;
-        }
-        (temp_tar.path().to_path_buf(), Some(temp_tar))
-    } else {
-        (input_path_ref.to_path_buf(), None)
-    };
-
-    if is_dir {
-        if let Some(m) = &mut params.manifest {
-            m.is_directory = Some(true);
-            if m.original_filename.is_none() {
-                m.original_filename = original_name.clone();
-            }
-        } else {
-            params.manifest = Some(DencManifest {
-                classification: "UNCLASSIFIED".to_string(),
-                purpose: None,
-                organization: None,
-                created_at_utc: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs(),
-                original_filename: original_name.clone(),
-                is_directory: Some(true),
-                custodian_timelocks: None,
-            });
-        }
-    } else if let Some(m) = &mut params.manifest {
-        if m.original_filename.is_none() {
-            m.original_filename = original_name.clone();
-        }
+    if input_paths.is_empty() {
+        return Err(DencError::Custom(
+            "At least one input path is required for encryption".to_string(),
+        ));
     }
 
-    let input_file = File::open(&real_input_path)?;
-    let total_bytes = input_file.metadata()?.len();
-    let mut reader = BufReader::new(input_file);
+    let deduped = deduplicate_input_paths(input_paths);
+    if deduped.is_empty() {
+        return Err(DencError::Custom(
+            "At least one valid input path is required for encryption".to_string(),
+        ));
+    }
 
+    let is_single_regular_file = deduped.len() == 1 && !deduped[0].is_dir();
+
+    if is_single_regular_file {
+        let single_path = &deduped[0];
+        let original_name = single_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string());
+
+        if let Some(m) = &mut params.manifest {
+            if m.original_filename.is_none() {
+                m.original_filename = original_name;
+            }
+        }
+
+        let input_file = File::open(single_path)?;
+        let total_bytes = input_file.metadata()?.len();
+        let mut reader = BufReader::new(input_file);
+
+        let output_file = File::create(&output_path)?;
+        let mut writer = BufWriter::new(output_file);
+
+        return encrypt_stream(
+            &mut reader,
+            &mut writer,
+            total_bytes,
+            params,
+            progress_cb,
+            cancel_flag,
+        );
+    }
+
+    let is_single_dir = deduped.len() == 1 && deduped[0].is_dir();
+    let default_original_name = if is_single_dir {
+        deduped[0]
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+    } else {
+        output_path
+            .as_ref()
+            .file_name()
+            .map(|n| {
+                let s = n.to_string_lossy().to_string();
+                s.strip_suffix(".denc").unwrap_or(&s).to_string()
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| Some("dualcrypt_bundle".to_string()))
+    };
+
+    if let Some(m) = &mut params.manifest {
+        m.is_directory = Some(true);
+        if m.original_filename.is_none() {
+            m.original_filename = default_original_name;
+        }
+    } else {
+        params.manifest = Some(DencManifest {
+            classification: "UNCLASSIFIED".to_string(),
+            purpose: None,
+            organization: None,
+            created_at_utc: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            original_filename: default_original_name,
+            is_directory: Some(true),
+            custodian_timelocks: None,
+        });
+    }
+
+    let estimated_total_bytes = estimate_paths_tar_size(&deduped);
     let output_file = File::create(&output_path)?;
     let mut writer = BufWriter::new(output_file);
 
-    encrypt_stream(
-        &mut reader,
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
+    let producer_paths = deduped;
+    let producer_handle = std::thread::spawn(move || -> Result<(), DencError> {
+        let mut channel_writer = ChannelWriter::new(tx);
+        if is_single_dir {
+            pack_directory_to_tar(&producer_paths[0], &mut channel_writer)?;
+        } else {
+            pack_paths_to_tar(&producer_paths, &mut channel_writer)?;
+        }
+        channel_writer.flush().map_err(DencError::Io)?;
+        Ok(())
+    });
+
+    let mut channel_reader = ChannelReader::new(rx);
+    let encrypt_res = encrypt_stream(
+        &mut channel_reader,
         &mut writer,
-        total_bytes,
+        estimated_total_bytes,
+        params,
+        progress_cb,
+        cancel_flag,
+    );
+
+    // Drop reader first so producer exits promptly if encryption failed or was cancelled
+    drop(channel_reader);
+
+    let producer_res = producer_handle
+        .join()
+        .map_err(|_| DencError::Custom("TAR streaming thread panicked".to_string()))?;
+
+    match encrypt_res {
+        Ok(res) => {
+            producer_res?;
+            Ok(res)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// High-level function to encrypt a file or entire directory with dual/threshold custody
+pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
+    input_path: P1,
+    output_path: P2,
+    params: EncryptionParams,
+    progress_cb: F,
+    cancel_flag: Option<Arc<AtomicBool>>,
+) -> Result<EncryptionResult, DencError> {
+    encrypt_paths(
+        &[input_path.as_ref()],
+        output_path,
         params,
         progress_cb,
         cancel_flag,
@@ -1399,5 +1763,263 @@ mod tests {
 
         assert_eq!(dec_bytes, original_data.len() as u64);
         assert_eq!(decrypted_output, original_data);
+    }
+
+    #[test]
+    fn test_multi_path_bundle_encrypt_decrypt_roundtrip() {
+        let workspace = tempfile::tempdir().unwrap();
+        let file1 = workspace.path().join("audit_summary.txt");
+        let file2 = workspace.path().join("board_minutes.pdf");
+        let file3 = workspace.path().join("compliance.csv");
+        let receipts_dir = workspace.path().join("Q4_tax_receipts");
+        let nested_dir = receipts_dir.join("2026_sub");
+
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        std::fs::write(&file1, b"Executive audit summary payload").unwrap();
+        std::fs::write(&file2, b"%PDF-1.7 board minutes content").unwrap();
+        std::fs::write(&file3, b"control,status\nSOC2,PASS\n").unwrap();
+        std::fs::write(receipts_dir.join("receipt_01.txt"), b"Receipt #1: $450.00").unwrap();
+        std::fs::write(nested_dir.join("receipt_nested.txt"), b"Nested receipt: $920.50")
+            .unwrap();
+
+        let encrypted_path = workspace.path().join("q4_audit_bundle.denc");
+        let extract_dir = workspace.path().join("restored_bundle");
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(4096),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Finance".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("BundlePass#One".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Security".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("BundlePass#Two".to_string()),
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: None,
+        };
+
+        let input_paths = vec![
+            file1.clone(),
+            file2.clone(),
+            file3.clone(),
+            receipts_dir.clone(),
+        ];
+
+        let enc_res = encrypt_paths(&input_paths, &encrypted_path, params, |_, _| {}, None)
+            .expect("Multi-path encryption failed");
+        assert!(enc_res.bytes_encrypted > 0);
+
+        let inspection = inspect_container(&encrypted_path).expect("Container inspection failed");
+        let manifest = inspection
+            .manifest
+            .expect("Expected manifest on multi-item bundle");
+        assert_eq!(manifest.is_directory, Some(true));
+        assert_eq!(
+            manifest.original_filename.as_deref(),
+            Some("q4_audit_bundle")
+        );
+
+        let creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("BundlePass#One".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: Some("BundlePass#Two".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+        ];
+
+        decrypt_file(&encrypted_path, &extract_dir, creds, |_, _| {}, None)
+            .expect("Multi-path decryption failed");
+
+        assert_eq!(
+            std::fs::read(extract_dir.join("audit_summary.txt")).unwrap(),
+            b"Executive audit summary payload"
+        );
+        assert_eq!(
+            std::fs::read(extract_dir.join("board_minutes.pdf")).unwrap(),
+            b"%PDF-1.7 board minutes content"
+        );
+        assert_eq!(
+            std::fs::read(extract_dir.join("compliance.csv")).unwrap(),
+            b"control,status\nSOC2,PASS\n"
+        );
+        assert_eq!(
+            std::fs::read(extract_dir.join("Q4_tax_receipts/receipt_01.txt")).unwrap(),
+            b"Receipt #1: $450.00"
+        );
+        assert_eq!(
+            std::fs::read(extract_dir.join("Q4_tax_receipts/2026_sub/receipt_nested.txt")).unwrap(),
+            b"Nested receipt: $920.50"
+        );
+    }
+
+    #[test]
+    fn test_multi_path_duplicate_basename_disambiguation_and_dedup() {
+        let workspace = tempfile::tempdir().unwrap();
+        let dir_a = workspace.path().join("docs");
+        let dir_b = workspace.path().join("downloads");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+
+        let report_a = dir_a.join("report.pdf");
+        let report_b = dir_b.join("report.pdf");
+        std::fs::write(&report_a, b"Report from Documents").unwrap();
+        std::fs::write(&report_b, b"Report from Downloads").unwrap();
+
+        let encrypted_path = workspace.path().join("reports.denc");
+        let extract_dir = workspace.path().join("out_reports");
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::XChaCha20Poly1305,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(4096),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "C1".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("DupPass#1".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "C2".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("DupPass#2".to_string()),
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: None,
+        };
+
+        // Pass report_a twice (exact duplicate) plus report_b (basename collision)
+        let input_paths = vec![report_a.clone(), report_a.clone(), report_b.clone()];
+        encrypt_paths(&input_paths, &encrypted_path, params, |_, _| {}, None)
+            .expect("Disambiguated bundle encryption failed");
+
+        let creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("DupPass#1".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: Some("DupPass#2".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+        ];
+
+        decrypt_file(&encrypted_path, &extract_dir, creds, |_, _| {}, None)
+            .expect("Disambiguated bundle decryption failed");
+
+        assert_eq!(
+            std::fs::read(extract_dir.join("report.pdf")).unwrap(),
+            b"Report from Documents"
+        );
+        assert_eq!(
+            std::fs::read(extract_dir.join("report (2).pdf")).unwrap(),
+            b"Report from Downloads"
+        );
+        // Exact duplicate must not create report (3).pdf
+        assert!(!extract_dir.join("report (3).pdf").exists());
+    }
+
+    #[test]
+    fn test_encrypt_paths_single_file_skips_tar_wrapping() {
+        let workspace = tempfile::tempdir().unwrap();
+        let single_file = workspace.path().join("plain.txt");
+        let original = b"Single file raw payload without TAR wrapping";
+        std::fs::write(&single_file, original).unwrap();
+
+        let encrypted_path = workspace.path().join("plain.txt.denc");
+        let decrypted_path = workspace.path().join("plain_restored.txt");
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(4096),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "C1".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("SinglePass#1".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "C2".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("SinglePass#2".to_string()),
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: None,
+        };
+
+        let enc_res = encrypt_paths(&[&single_file], &encrypted_path, params, |_, _| {}, None)
+            .expect("Single file encrypt_paths failed");
+        assert_eq!(enc_res.bytes_encrypted, original.len() as u64);
+
+        let inspection = inspect_container(&encrypted_path).unwrap();
+        assert!(inspection
+            .manifest
+            .as_ref()
+            .and_then(|m| m.is_directory)
+            .is_none());
+
+        let creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("SinglePass#1".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: Some("SinglePass#2".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+        ];
+
+        decrypt_file(&encrypted_path, &decrypted_path, creds, |_, _| {}, None)
+            .expect("Single file decrypt failed");
+        assert!(decrypted_path.is_file());
+        assert_eq!(std::fs::read(&decrypted_path).unwrap(), original);
+    }
+
+    #[test]
+    fn test_normalize_relative_archive_path_strips_traversal() {
+        let cleaned = normalize_relative_archive_path(Path::new("/../../etc/./passwd"));
+        assert_eq!(cleaned, PathBuf::from("etc/passwd"));
     }
 }

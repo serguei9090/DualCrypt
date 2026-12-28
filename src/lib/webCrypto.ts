@@ -550,6 +550,49 @@ export interface TarEntry {
   mtime?: number;
 }
 
+function sanitizeTarEntryName(rawName: string): string {
+  return rawName
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+    .join("/");
+}
+
+function splitUstarPath(
+  normalizedPath: string,
+  encoder: TextEncoder,
+): { nameBytes: Uint8Array; prefixBytes: Uint8Array } {
+  const fullBytes = encoder.encode(normalizedPath);
+  if (fullBytes.length <= 100) {
+    return { nameBytes: fullBytes, prefixBytes: new Uint8Array(0) };
+  }
+
+  // Split at a `/` boundary so prefix <= 155 bytes and name <= 100 bytes (POSIX USTAR)
+  let splitIdx = -1;
+  for (let i = normalizedPath.length - 1; i > 0; i--) {
+    if (normalizedPath[i] === "/") {
+      const prefixCandidate = encoder.encode(normalizedPath.slice(0, i));
+      const nameCandidate = encoder.encode(normalizedPath.slice(i + 1));
+      if (prefixCandidate.length <= 155 && nameCandidate.length <= 100) {
+        splitIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (splitIdx > 0) {
+    return {
+      prefixBytes: encoder.encode(normalizedPath.slice(0, splitIdx)),
+      nameBytes: encoder.encode(normalizedPath.slice(splitIdx + 1)),
+    };
+  }
+
+  return {
+    prefixBytes: new Uint8Array(0),
+    nameBytes: fullBytes.subarray(0, 100),
+  };
+}
+
 /// Package multiple files with relative paths into a standard POSIX TAR byte archive in browser
 export function packTarWeb(entries: TarEntry[]): Uint8Array {
   let totalBlocks = 0;
@@ -565,9 +608,13 @@ export function packTarWeb(entries: TarEntry[]): Uint8Array {
   for (const entry of entries) {
     const header = buffer.subarray(offset, offset + 512);
 
-    // File name (0..100)
-    const nameBytes = encoder.encode(entry.name);
+    // Normalized relative file name (0..100) + optional USTAR prefix (345..500)
+    const safeName = sanitizeTarEntryName(entry.name) || "file";
+    const { nameBytes, prefixBytes } = splitUstarPath(safeName, encoder);
     header.set(nameBytes.subarray(0, Math.min(100, nameBytes.length)), 0);
+    if (prefixBytes.length > 0) {
+      header.set(prefixBytes.subarray(0, Math.min(155, prefixBytes.length)), 345);
+    }
 
     // File mode (100..108) e.g. "0000644\0"
     header.set(encoder.encode("0000644\0"), 100);
@@ -632,7 +679,11 @@ export function unpackTarWeb(tarBytes: Uint8Array): TarEntry[] {
 
     let nameEnd = 0;
     while (nameEnd < 100 && header[nameEnd] !== 0) nameEnd++;
-    const name = decoder.decode(header.subarray(0, nameEnd)).trim();
+    const rawName = decoder.decode(header.subarray(0, nameEnd)).trim();
+    let prefixEnd = 345;
+    while (prefixEnd < 500 && header[prefixEnd] !== 0) prefixEnd++;
+    const prefix = decoder.decode(header.subarray(345, prefixEnd)).trim();
+    const name = prefix ? `${prefix}/${rawName}` : rawName;
     if (!name) break;
 
     let sizeStr = "";

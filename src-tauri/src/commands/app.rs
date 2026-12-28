@@ -68,3 +68,82 @@ pub fn check_path_collision(target_path: String) -> Result<CollisionCheckResult,
         counter += 1;
     }
 }
+
+#[derive(Debug, serde::Serialize)]
+pub struct StagedPathInfo {
+    pub path: String,
+    pub name: String,
+    pub is_directory: bool,
+    pub size_bytes: u64,
+    pub file_count: u64,
+}
+
+fn measure_directory(dir: &Path) -> (u64, u64) {
+    let mut total_bytes = 0u64;
+    let mut total_files = 0u64;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if let Ok(ft) = entry.file_type() {
+                if ft.is_dir() {
+                    let (sub_bytes, sub_files) = measure_directory(&entry.path());
+                    total_bytes = total_bytes.saturating_add(sub_bytes);
+                    total_files = total_files.saturating_add(sub_files);
+                } else if ft.is_file() {
+                    total_files = total_files.saturating_add(1);
+                    if let Ok(meta) = entry.metadata() {
+                        total_bytes = total_bytes.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+    }
+    (total_bytes, total_files)
+}
+
+/// Inspects a list of dropped or picked filesystem paths to determine file/folder type,
+/// recursive byte size, and file count for the staging queue UI.
+#[tauri::command]
+pub fn inspect_input_paths(paths: Vec<String>) -> Result<Vec<StagedPathInfo>, String> {
+    let mut results = Vec::with_capacity(paths.len());
+    for raw_path in paths {
+        let p = Path::new(&raw_path);
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| raw_path.clone());
+
+        match std::fs::metadata(p) {
+            Ok(meta) => {
+                if meta.is_dir() {
+                    let (size_bytes, file_count) = measure_directory(p);
+                    results.push(StagedPathInfo {
+                        path: raw_path,
+                        name,
+                        is_directory: true,
+                        size_bytes,
+                        file_count,
+                    });
+                } else {
+                    results.push(StagedPathInfo {
+                        path: raw_path,
+                        name,
+                        is_directory: false,
+                        size_bytes: meta.len(),
+                        file_count: 1,
+                    });
+                }
+            }
+            Err(_) => {
+                results.push(StagedPathInfo {
+                    path: raw_path,
+                    name,
+                    is_directory: false,
+                    size_bytes: 0,
+                    file_count: 1,
+                });
+            }
+        }
+    }
+    Ok(results)
+}
