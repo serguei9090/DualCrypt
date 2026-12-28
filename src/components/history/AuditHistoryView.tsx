@@ -21,6 +21,7 @@ import {
   getAuditHistory,
 } from "../../lib/historyStore";
 import { cn } from "../../lib/utils";
+import { AccessibleDialog } from "../dialogs/AccessibleDialog";
 
 export const AuditHistoryView: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>(() => getAuditHistory());
@@ -392,43 +393,46 @@ export const AuditHistoryView: React.FC = () => {
       </div>
 
       {/* Clear Confirmation Modal */}
-      {showClearConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 rounded-full bg-rose-950/60 border border-rose-800/50 text-rose-400">
-                <AlertCircle className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-100 text-base">Clear Audit Ledger</h3>
-                <p className="text-xs text-slate-400">
-                  Permanent deletion of local operation records
-                </p>
-              </div>
-            </div>
-            <p className="text-xs text-slate-400">
-              Are you sure you want to permanently clear the local activity history log? This action
-              cannot be undone. You can export a CSV or JSON backup before clearing.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowClearConfirm(false)}
-                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-slate-500 focus-visible:outline-none"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleClear}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-600 hover:bg-rose-500 text-white transition-all shadow-sm cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none"
-              >
-                Yes, Clear All
-              </button>
-            </div>
+      <AccessibleDialog
+        open={showClearConfirm}
+        onOpenChange={(open) => {
+          if (!open) setShowClearConfirm(false);
+        }}
+        closeOnOverlayClick={false}
+        showCloseButton={false}
+        title="Clear Audit Ledger"
+        description="Permanent deletion of local operation records"
+        headerIcon={
+          <div className="p-3 rounded-full bg-rose-950/60 border border-rose-800/50 text-rose-400 shrink-0">
+            <AlertCircle className="w-6 h-6" />
           </div>
+        }
+        overlayClassName="bg-black/70 backdrop-blur-sm"
+        contentClassName="bg-slate-900 border-slate-700 max-w-md space-y-4"
+        headerClassName="border-b-0 pb-0"
+        titleClassName="font-bold text-slate-100 text-base"
+      >
+        <p className="text-xs text-slate-400">
+          Are you sure you want to permanently clear the local activity history log? This action
+          cannot be undone. You can export a CSV or JSON backup before clearing.
+        </p>
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => setShowClearConfirm(false)}
+            className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-slate-500 focus-visible:outline-none"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleClear}
+            className="px-4 py-2 text-xs font-semibold rounded-xl bg-rose-600 hover:bg-rose-500 text-white transition-all shadow-sm cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none"
+          >
+            Yes, Clear All
+          </button>
         </div>
-      )}
+      </AccessibleDialog>
     </div>
   );
 };
