@@ -5,9 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce};
-
 /// A single share of a split secret in Shamir's Secret Sharing scheme.
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop, PartialEq, Eq)]
 pub struct SecretShare {
@@ -48,23 +45,12 @@ impl std::fmt::Debug for EncryptedSecretShare {
 impl SecretShare {
     /// Encrypts this key share with a PIN/passphrase using Argon2id + AES-256-GCM
     pub fn encrypt_with_pin(&self, pin: &str) -> Result<EncryptedSecretShare, DencError> {
-        let salt = crate::kdf::generate_salt();
-        let mut key = crate::kdf::derive_key_argon2id(pin.as_bytes(), &salt)?;
-        let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-        key.zeroize();
-
-        let mut nonce = [0u8; 12];
-        OsRng.fill_bytes(&mut nonce);
         let plain_bytes = serde_json::to_vec(self)?;
-        let ciphertext = cipher
-            .encrypt(
-                Nonce::from_slice(&nonce),
-                Payload {
-                    msg: &plain_bytes,
-                    aad: &salt,
-                },
-            )
-            .map_err(|_| DencError::Custom("Failed to encrypt share with PIN".to_string()))?;
+        let (salt, nonce, ciphertext) = crate::kdf::encrypt_bytes_with_pin(
+            &plain_bytes,
+            pin,
+            "Failed to encrypt share with PIN",
+        )?;
 
         Ok(EncryptedSecretShare {
             id: self.id,
@@ -79,19 +65,13 @@ impl SecretShare {
 impl EncryptedSecretShare {
     /// Decrypts a PIN-protected key share
     pub fn decrypt_with_pin(&self, pin: &str) -> Result<SecretShare, DencError> {
-        let mut key = crate::kdf::derive_key_argon2id(pin.as_bytes(), &self.salt)?;
-        let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-        key.zeroize();
-
-        let plain_bytes = cipher
-            .decrypt(
-                Nonce::from_slice(&self.nonce),
-                Payload {
-                    msg: &self.ciphertext,
-                    aad: &self.salt,
-                },
-            )
-            .map_err(|_| DencError::Custom("Invalid PIN for key share".to_string()))?;
+        let plain_bytes = crate::kdf::decrypt_bytes_with_pin(
+            &self.ciphertext,
+            &self.salt,
+            &self.nonce,
+            pin,
+            "Invalid PIN for key share",
+        )?;
 
         let share: SecretShare = serde_json::from_slice(&plain_bytes)?;
         Ok(share)
