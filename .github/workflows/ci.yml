@@ -34,6 +34,21 @@ jobs:
       - name: Run Biome Check
         run: bunx biome check .
 
+  test-shared-airgap:
+    name: 🧪 Shared Air-Gap Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Run Shared Air-Gap Unit Tests
+        run: bun run test
+
   rust-crypto-core:
     name: 🔒 Rust Cryptographic Tests & Cargo Check
     strategy:

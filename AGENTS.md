@@ -25,6 +25,7 @@ Biome is pinned in `package.json` and `bun.lock` (matching the schema version in
 
 ## Additional Quality Checks
 
+- **Shared air-gap unit tests** (matches the `test-shared-airgap` job in `.github/workflows/ci.yml`): `bun run test`
 - **Rust workspace**: `cargo check --workspace --all-targets` and `cargo test --workspace --verbose`
 - **Desktop web build**: `bun run build`
 - **Mobile Android build**: `bun run mobile:build`
