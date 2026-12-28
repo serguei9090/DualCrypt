@@ -87,11 +87,9 @@ pub struct CustodianInspection {
     pub timelock_not_before_utc: Option<u64>,
 }
 
-/// Inspects a .denc container without decrypting payload
-pub fn inspect_container<P: AsRef<Path>>(path: P) -> Result<HeaderInspection, DencError> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
-    let (header, _, _) = DencHeader::deserialize(&mut reader)?;
+/// Inspects a .denc container stream without decrypting payload
+pub fn inspect_stream<R: Read>(reader: &mut R) -> Result<HeaderInspection, DencError> {
+    let (header, _, _) = DencHeader::deserialize(reader)?;
 
     let is_signature_valid = if let Some(sig) = &header.signature_block {
         let mut unsigned_header = header.clone();
@@ -145,6 +143,13 @@ pub fn inspect_container<P: AsRef<Path>>(path: P) -> Result<HeaderInspection, De
     })
 }
 
+/// Inspects a .denc container without decrypting payload
+pub fn inspect_container<P: AsRef<Path>>(path: P) -> Result<HeaderInspection, DencError> {
+    let file = File::open(path)?;
+    let mut reader = BufReader::new(file);
+    inspect_stream(&mut reader)
+}
+
 /// Packages a directory recursively into a TAR archive stream
 pub fn pack_directory_to_tar<P: AsRef<Path>, W: Write>(
     dir_path: P,
@@ -187,11 +192,229 @@ fn is_tar_archive_file<P: AsRef<Path>>(path: P) -> bool {
     false
 }
 
+/// Generic stream pipeline to encrypt a payload stream with dual/threshold custody
+pub fn encrypt_stream<R: Read, W: Write, F: FnMut(u64, u64)>(
+    reader: &mut R,
+    writer: &mut W,
+    total_bytes: u64,
+    params: EncryptionParams,
+    progress_cb: F,
+    cancel_flag: Option<Arc<AtomicBool>>,
+) -> Result<EncryptionResult, DencError> {
+    if params.custodians.len() != params.total_n as usize {
+        return Err(DencError::Custom(format!(
+            "Expected {} custodians, provided {}",
+            params.total_n,
+            params.custodians.len()
+        )));
+    }
+
+    // 1. Generate random 32-byte DEK (Data Encryption Key)
+    let mut dek = [0u8; 32];
+    OsRng.fill_bytes(&mut dek);
+
+    // 2. Split DEK with Shamir's Secret Sharing over GF(256)
+    let mut raw_shares = match split_secret(&dek, params.threshold_k, params.total_n) {
+        Ok(shares) => shares,
+        Err(e) => {
+            dek.zeroize();
+            return Err(e);
+        }
+    };
+
+    let result = (|| -> Result<EncryptionResult, DencError> {
+        let master_salt = generate_salt();
+        let base_nonce = generate_base_nonce();
+        let chunk_size = params.chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
+
+        let mut descriptors = Vec::with_capacity(params.custodians.len());
+        let mut exported_shares = Vec::new();
+
+        // 3. Process each custodian share
+        for (idx, custodian) in params.custodians.iter().enumerate() {
+            let custodian_salt = generate_salt();
+            let share = raw_shares[idx].clone();
+
+            match custodian.auth_type {
+                AuthType::Passphrase => {
+                    let passphrase = custodian.passphrase.as_deref().ok_or_else(|| {
+                        DencError::Custom(format!(
+                            "Passphrase required for custodian {}",
+                            custodian.label
+                        ))
+                    })?;
+
+                    // Derive key from passphrase with Argon2id
+                    let mut pass_key = derive_key_argon2id(passphrase.as_bytes(), &custodian_salt)?;
+                    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&pass_key));
+                    let share_json = serde_json::to_vec(&share)?;
+
+                    let share_nonce = Nonce::from_slice(&custodian_salt[0..12]);
+                    let encrypted_share_res = cipher.encrypt(
+                        share_nonce,
+                        Payload {
+                            msg: &share_json,
+                            aad: &custodian_salt,
+                        },
+                    );
+                    pass_key.zeroize();
+
+                    let encrypted_share = encrypted_share_res.map_err(|_| {
+                        DencError::Custom("Failed to encrypt share with passphrase".to_string())
+                    })?;
+
+                    descriptors.push(CustodianDescriptor {
+                        custodian_id: custodian.custodian_id,
+                        auth_type: AuthType::Passphrase,
+                        label: custodian.label.clone(),
+                        salt: custodian_salt,
+                        encrypted_share,
+                    });
+                }
+                AuthType::KeyFile | AuthType::OtpChallenge => {
+                    descriptors.push(CustodianDescriptor {
+                        custodian_id: custodian.custodian_id,
+                        auth_type: custodian.auth_type,
+                        label: custodian.label.clone(),
+                        salt: custodian_salt,
+                        encrypted_share: Vec::new(),
+                    });
+
+                    exported_shares.push(ExportedKeyShare {
+                        custodian_id: custodian.custodian_id,
+                        label: custodian.label.clone(),
+                        auth_type: custodian.auth_type,
+                        share: Some(share),
+                        pqc_public_key_base64: None,
+                        pqc_private_key_base64: None,
+                    });
+                }
+                AuthType::PostQuantum => {
+                    let (pub_key_b64, priv_key_b64) = if let Some(pk) = custodian
+                        .public_key_base64
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        (pk.to_string(), None)
+                    } else {
+                        let kp = pqc::generate_ml_kem_keypair()?;
+                        (
+                            kp.public_key_base64.clone(),
+                            Some(kp.private_key_base64.clone()),
+                        )
+                    };
+
+                    let pqc_share = encapsulate_share_ml_kem(&pub_key_b64, &share)?;
+                    let share_bytes = serde_json::to_vec(&pqc_share)?;
+
+                    descriptors.push(CustodianDescriptor {
+                        custodian_id: custodian.custodian_id,
+                        auth_type: AuthType::PostQuantum,
+                        label: custodian.label.clone(),
+                        salt: custodian_salt,
+                        encrypted_share: share_bytes,
+                    });
+
+                    exported_shares.push(ExportedKeyShare {
+                        custodian_id: custodian.custodian_id,
+                        label: custodian.label.clone(),
+                        auth_type: AuthType::PostQuantum,
+                        share: None,
+                        pqc_public_key_base64: Some(pub_key_b64),
+                        pqc_private_key_base64: priv_key_b64,
+                    });
+                }
+            }
+        }
+
+        let signature_block = if let Some(author_key) = &params.author_signing_key_base64 {
+            let author_label = params
+                .author_label
+                .clone()
+                .unwrap_or_else(|| "Authorized Author".to_string());
+            let draft_header = DencHeader {
+                version: FORMAT_VERSION_2,
+                cipher_suite: params.cipher,
+                kdf_id: 1,
+                threshold_k: params.threshold_k,
+                total_n: params.total_n,
+                chunk_size: chunk_size as u32,
+                master_salt,
+                base_nonce,
+                custodians: descriptors.clone(),
+                signature_block: None,
+                manifest: params.manifest.clone(),
+            };
+            let (_, draft_digest) = draft_header.serialize()?;
+            let signature_base64 = pqc::sign_digest_ml_dsa(author_key, &draft_digest)?;
+            let author_pub = pqc::derive_author_public_key_ml_dsa(author_key)?;
+
+            Some(DencSignatureBlock {
+                algorithm: "NIST-FIPS-204-ML-DSA-65".to_string(),
+                author_label,
+                author_public_key_base64: author_pub,
+                signature_base64,
+            })
+        } else {
+            None
+        };
+
+        let header = DencHeader {
+            version: if signature_block.is_some() || params.manifest.is_some() {
+                FORMAT_VERSION_2
+            } else {
+                FORMAT_VERSION_1
+            },
+            cipher_suite: params.cipher,
+            kdf_id: 1,
+            threshold_k: params.threshold_k,
+            total_n: params.total_n,
+            chunk_size: chunk_size as u32,
+            master_salt,
+            base_nonce,
+            custodians: descriptors,
+            signature_block: signature_block.clone(),
+            manifest: params.manifest,
+        };
+
+        // Serialize header & compute AAD digest
+        let (header_bytes, header_digest) = header.serialize()?;
+        writer.write_all(&header_bytes)?;
+
+        // 4. Stream encrypt payload chunks with DEK and header digest as AAD
+        let bytes_encrypted = encrypt_stream_chunks(
+            reader,
+            writer,
+            &dek,
+            &base_nonce,
+            params.cipher,
+            &header_digest,
+            total_bytes,
+            chunk_size,
+            progress_cb,
+            cancel_flag,
+        )?;
+
+        writer.flush()?;
+
+        Ok(EncryptionResult {
+            bytes_encrypted,
+            exported_shares,
+            author_signature_block: signature_block,
+        })
+    })();
+
+    dek.zeroize();
+    raw_shares.zeroize();
+
+    result
+}
+
 /// High-level function to encrypt a file or entire directory with dual/threshold custody
 pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
     input_path: P1,
     output_path: P2,
-    params: EncryptionParams,
+    mut params: EncryptionParams,
     progress_cb: F,
     cancel_flag: Option<Arc<AtomicBool>>,
 ) -> Result<EncryptionResult, DencError> {
@@ -225,15 +448,14 @@ pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
         (input_path_ref.to_path_buf(), None)
     };
 
-    let mut effective_manifest = params.manifest.clone();
     if is_dir {
-        if let Some(m) = &mut effective_manifest {
+        if let Some(m) = &mut params.manifest {
             m.is_directory = Some(true);
             if m.original_filename.is_none() {
                 m.original_filename = original_name.clone();
             }
         } else {
-            effective_manifest = Some(DencManifest {
+            params.manifest = Some(DencManifest {
                 classification: "UNCLASSIFIED".to_string(),
                 purpose: None,
                 organization: None,
@@ -246,7 +468,7 @@ pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
                 custodian_timelocks: None,
             });
         }
-    } else if let Some(m) = &mut effective_manifest {
+    } else if let Some(m) = &mut params.manifest {
         if m.original_filename.is_none() {
             m.original_filename = original_name.clone();
         }
@@ -259,195 +481,14 @@ pub fn encrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
     let output_file = File::create(&output_path)?;
     let mut writer = BufWriter::new(output_file);
 
-    // 1. Generate random 32-byte DEK (Data Encryption Key)
-    let mut dek = [0u8; 32];
-    OsRng.fill_bytes(&mut dek);
-
-    // 2. Split DEK with Shamir's Secret Sharing over GF(256)
-    let mut raw_shares = split_secret(&dek, params.threshold_k, params.total_n)?;
-
-    let master_salt = generate_salt();
-    let base_nonce = generate_base_nonce();
-    let chunk_size = params.chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
-
-    let mut descriptors = Vec::with_capacity(params.custodians.len());
-    let mut exported_shares = Vec::new();
-
-    // 3. Process each custodian share
-    for (idx, custodian) in params.custodians.iter().enumerate() {
-        let custodian_salt = generate_salt();
-        let share = raw_shares[idx].clone();
-
-        match custodian.auth_type {
-            AuthType::Passphrase => {
-                let passphrase = custodian.passphrase.as_deref().ok_or_else(|| {
-                    DencError::Custom(format!(
-                        "Passphrase required for custodian {}",
-                        custodian.label
-                    ))
-                })?;
-
-                // Derive key from passphrase with Argon2id
-                let mut pass_key = derive_key_argon2id(passphrase.as_bytes(), &custodian_salt)?;
-                let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&pass_key));
-                let share_json = serde_json::to_vec(&share)?;
-
-                let share_nonce = Nonce::from_slice(&custodian_salt[0..12]);
-                let encrypted_share = cipher
-                    .encrypt(
-                        share_nonce,
-                        Payload {
-                            msg: &share_json,
-                            aad: &custodian_salt,
-                        },
-                    )
-                    .map_err(|_| {
-                        DencError::Custom("Failed to encrypt share with passphrase".to_string())
-                    })?;
-
-                pass_key.zeroize();
-
-                descriptors.push(CustodianDescriptor {
-                    custodian_id: custodian.custodian_id,
-                    auth_type: AuthType::Passphrase,
-                    label: custodian.label.clone(),
-                    salt: custodian_salt,
-                    encrypted_share,
-                });
-            }
-            AuthType::KeyFile | AuthType::OtpChallenge => {
-                descriptors.push(CustodianDescriptor {
-                    custodian_id: custodian.custodian_id,
-                    auth_type: custodian.auth_type,
-                    label: custodian.label.clone(),
-                    salt: custodian_salt,
-                    encrypted_share: Vec::new(),
-                });
-
-                exported_shares.push(ExportedKeyShare {
-                    custodian_id: custodian.custodian_id,
-                    label: custodian.label.clone(),
-                    auth_type: custodian.auth_type,
-                    share: Some(share),
-                    pqc_public_key_base64: None,
-                    pqc_private_key_base64: None,
-                });
-            }
-            AuthType::PostQuantum => {
-                let (pub_key_b64, priv_key_b64) = if let Some(pk) = custodian
-                    .public_key_base64
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    (pk.to_string(), None)
-                } else {
-                    let kp = pqc::generate_ml_kem_keypair()?;
-                    (
-                        kp.public_key_base64.clone(),
-                        Some(kp.private_key_base64.clone()),
-                    )
-                };
-
-                let pqc_share = encapsulate_share_ml_kem(&pub_key_b64, &share)?;
-                let share_bytes = serde_json::to_vec(&pqc_share)?;
-
-                descriptors.push(CustodianDescriptor {
-                    custodian_id: custodian.custodian_id,
-                    auth_type: AuthType::PostQuantum,
-                    label: custodian.label.clone(),
-                    salt: custodian_salt,
-                    encrypted_share: share_bytes,
-                });
-
-                exported_shares.push(ExportedKeyShare {
-                    custodian_id: custodian.custodian_id,
-                    label: custodian.label.clone(),
-                    auth_type: AuthType::PostQuantum,
-                    share: None,
-                    pqc_public_key_base64: Some(pub_key_b64),
-                    pqc_private_key_base64: priv_key_b64,
-                });
-            }
-        }
-    }
-
-    let signature_block = if let Some(author_key) = &params.author_signing_key_base64 {
-        let author_label = params
-            .author_label
-            .clone()
-            .unwrap_or_else(|| "Authorized Author".to_string());
-        let draft_header = DencHeader {
-            version: FORMAT_VERSION_2,
-            cipher_suite: params.cipher,
-            kdf_id: 1,
-            threshold_k: params.threshold_k,
-            total_n: params.total_n,
-            chunk_size: chunk_size as u32,
-            master_salt,
-            base_nonce,
-            custodians: descriptors.clone(),
-            signature_block: None,
-            manifest: effective_manifest.clone(),
-        };
-        let (_, draft_digest) = draft_header.serialize()?;
-        let signature_base64 = pqc::sign_digest_ml_dsa(author_key, &draft_digest)?;
-        let author_pub = pqc::derive_author_public_key_ml_dsa(author_key)?;
-
-        Some(DencSignatureBlock {
-            algorithm: "NIST-FIPS-204-ML-DSA-65".to_string(),
-            author_label,
-            author_public_key_base64: author_pub,
-            signature_base64,
-        })
-    } else {
-        None
-    };
-
-    let header = DencHeader {
-        version: if signature_block.is_some() || effective_manifest.is_some() {
-            FORMAT_VERSION_2
-        } else {
-            FORMAT_VERSION_1
-        },
-        cipher_suite: params.cipher,
-        kdf_id: 1,
-        threshold_k: params.threshold_k,
-        total_n: params.total_n,
-        chunk_size: chunk_size as u32,
-        master_salt,
-        base_nonce,
-        custodians: descriptors,
-        signature_block: signature_block.clone(),
-        manifest: effective_manifest,
-    };
-
-    // Serialize header & compute AAD digest
-    let (header_bytes, header_digest) = header.serialize()?;
-    writer.write_all(&header_bytes)?;
-
-    // 4. Stream encrypt payload chunks with DEK and header digest as AAD
-    let bytes_encrypted = encrypt_stream_chunks(
+    encrypt_stream(
         &mut reader,
         &mut writer,
-        &dek,
-        &base_nonce,
-        params.cipher,
-        &header_digest,
         total_bytes,
-        chunk_size,
+        params,
         progress_cb,
         cancel_flag,
-    )?;
-
-    writer.flush()?;
-    dek.zeroize();
-    raw_shares.zeroize();
-
-    Ok(EncryptionResult {
-        bytes_encrypted,
-        exported_shares,
-        author_signature_block: signature_block,
-    })
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -458,27 +499,19 @@ pub struct CustodianCredential {
     pub pqc_private_key_base64: Option<String>,
 }
 
-/// High-level function to decrypt a .denc file given quorum credentials
-pub fn decrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
-    input_path: P1,
-    output_path: P2,
+fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
+    reader: &mut R,
+    writer: &mut W,
+    total_input_bytes: u64,
     credentials: Vec<CustodianCredential>,
+    current_timestamp_utc: u64,
     progress_cb: F,
     cancel_flag: Option<Arc<AtomicBool>>,
-) -> Result<u64, DencError> {
-    let input_file = File::open(&input_path)?;
-    let total_file_size = input_file.metadata()?.len();
-    let mut reader = BufReader::new(input_file);
-
-    let (header, header_digest, header_bytes_len) = DencHeader::deserialize(&mut reader)?;
-    let total_cipher_payload = total_file_size.saturating_sub(header_bytes_len as u64);
+) -> Result<(u64, DencHeader), DencError> {
+    let (header, header_digest, header_bytes_len) = DencHeader::deserialize(reader)?;
+    let total_cipher_payload = total_input_bytes.saturating_sub(header_bytes_len as u64);
 
     // Enforce Time-Locked Recovery Shares (Dead Man's Quorum)
-    let current_timestamp_utc = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
     if let Some(manifest) = &header.manifest {
         if let Some(timelocks) = &manifest.custodian_timelocks {
             for cred in &credentials {
@@ -496,86 +529,168 @@ pub fn decrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
     }
 
     let mut recovered_shares = Vec::new();
+    let mut dek = [0u8; 32];
 
-    for cred in credentials {
-        if let Some(share) = cred.direct_share {
-            recovered_shares.push(share);
-            continue;
-        }
+    let result = (|| -> Result<u64, DencError> {
+        for cred in credentials {
+            if let Some(share) = cred.direct_share {
+                recovered_shares.push(share);
+                continue;
+            }
 
-        if let Some(descriptor) = header
-            .custodians
-            .iter()
-            .find(|c| c.custodian_id == cred.custodian_id)
-        {
-            if descriptor.auth_type == AuthType::Passphrase {
-                let pass = cred.passphrase.as_deref().ok_or_else(|| {
-                    DencError::Custom(format!(
-                        "Passphrase required for custodian {}",
-                        descriptor.label
-                    ))
-                })?;
+            if let Some(descriptor) = header
+                .custodians
+                .iter()
+                .find(|c| c.custodian_id == cred.custodian_id)
+            {
+                if descriptor.auth_type == AuthType::Passphrase {
+                    let pass = cred.passphrase.as_deref().ok_or_else(|| {
+                        DencError::Custom(format!(
+                            "Passphrase required for custodian {}",
+                            descriptor.label
+                        ))
+                    })?;
 
-                let mut pass_key = derive_key_argon2id(pass.as_bytes(), &descriptor.salt)?;
-                let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&pass_key));
-                let share_nonce = Nonce::from_slice(&descriptor.salt[0..12]);
+                    let mut pass_key = derive_key_argon2id(pass.as_bytes(), &descriptor.salt)?;
+                    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&pass_key));
+                    let share_nonce = Nonce::from_slice(&descriptor.salt[0..12]);
 
-                let decrypted_json = cipher
-                    .decrypt(
+                    let decrypted_json_res = cipher.decrypt(
                         share_nonce,
                         Payload {
                             msg: &descriptor.encrypted_share,
                             aad: &descriptor.salt,
                         },
-                    )
-                    .map_err(|_| {
+                    );
+                    pass_key.zeroize();
+
+                    let decrypted_json = decrypted_json_res.map_err(|_| {
                         DencError::Custom(format!(
                             "Invalid passphrase for custodian {}",
                             descriptor.label
                         ))
                     })?;
 
-                pass_key.zeroize();
-
-                let share: SecretShare = serde_json::from_slice(&decrypted_json)?;
-                recovered_shares.push(share);
-            } else if descriptor.auth_type == AuthType::PostQuantum {
-                let priv_key_b64 = cred.pqc_private_key_base64.as_deref().ok_or_else(|| {
-                    DencError::Custom(format!(
-                        "ML-KEM Private Key required for custodian {}",
-                        descriptor.label
-                    ))
-                })?;
-
-                let pqc_share: PqcEncryptedShare =
-                    serde_json::from_slice(&descriptor.encrypted_share).map_err(|e| {
-                        DencError::Custom(format!("Failed to parse PQC share payload: {}", e))
+                    let share: SecretShare = serde_json::from_slice(&decrypted_json)?;
+                    recovered_shares.push(share);
+                } else if descriptor.auth_type == AuthType::PostQuantum {
+                    let priv_key_b64 = cred.pqc_private_key_base64.as_deref().ok_or_else(|| {
+                        DencError::Custom(format!(
+                            "ML-KEM Private Key required for custodian {}",
+                            descriptor.label
+                        ))
                     })?;
 
-                let share = decapsulate_share_ml_kem(priv_key_b64, &pqc_share)?;
-                recovered_shares.push(share);
+                    let pqc_share: PqcEncryptedShare =
+                        serde_json::from_slice(&descriptor.encrypted_share).map_err(|e| {
+                            DencError::Custom(format!("Failed to parse PQC share payload: {}", e))
+                        })?;
+
+                    let share = decapsulate_share_ml_kem(priv_key_b64, &pqc_share)?;
+                    recovered_shares.push(share);
+                }
             }
         }
-    }
 
-    if (recovered_shares.len() as u8) < header.threshold_k {
-        return Err(DencError::InsufficientShares {
-            provided: recovered_shares.len(),
-            required: header.threshold_k,
-        });
-    }
+        if (recovered_shares.len() as u8) < header.threshold_k {
+            return Err(DencError::InsufficientShares {
+                provided: recovered_shares.len(),
+                required: header.threshold_k,
+            });
+        }
 
-    // Combine shares to reconstruct DEK
-    let mut reconstructed_dek_vec =
-        combine_shares(&recovered_shares[0..header.threshold_k as usize])?;
-    if reconstructed_dek_vec.len() != 32 {
+        // Combine shares to reconstruct DEK
+        let mut reconstructed_dek_vec =
+            combine_shares(&recovered_shares[0..header.threshold_k as usize])?;
+        if reconstructed_dek_vec.len() != 32 {
+            reconstructed_dek_vec.zeroize();
+            return Err(DencError::IntegrityCheckFailed);
+        }
+
+        dek.copy_from_slice(&reconstructed_dek_vec);
         reconstructed_dek_vec.zeroize();
-        return Err(DencError::IntegrityCheckFailed);
-    }
 
-    let mut dek = [0u8; 32];
-    dek.copy_from_slice(&reconstructed_dek_vec);
-    reconstructed_dek_vec.zeroize();
+        let decrypted_bytes = cipher::decrypt_stream_chunks(
+            reader,
+            writer,
+            &dek,
+            &header.base_nonce,
+            header.cipher_suite,
+            &header_digest,
+            total_cipher_payload,
+            progress_cb,
+            cancel_flag,
+        )?;
+
+        writer.flush()?;
+
+        Ok(decrypted_bytes)
+    })();
+
+    dek.zeroize();
+    recovered_shares.zeroize();
+
+    result.map(|bytes| (bytes, header))
+}
+
+/// Generic stream pipeline to decrypt a .denc stream given quorum credentials and current UTC time
+pub fn decrypt_stream<R: Read, W: Write, F: FnMut(u64, u64)>(
+    reader: &mut R,
+    writer: &mut W,
+    total_input_bytes: u64,
+    credentials: Vec<CustodianCredential>,
+    current_timestamp_utc: u64,
+    progress_cb: F,
+    cancel_flag: Option<Arc<AtomicBool>>,
+) -> Result<u64, DencError> {
+    let (decrypted_bytes, _) = decrypt_stream_inner(
+        reader,
+        writer,
+        total_input_bytes,
+        credentials,
+        current_timestamp_utc,
+        progress_cb,
+        cancel_flag,
+    )?;
+    Ok(decrypted_bytes)
+}
+
+/// High-level function to decrypt a .denc file given quorum credentials
+pub fn decrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
+    input_path: P1,
+    output_path: P2,
+    credentials: Vec<CustodianCredential>,
+    progress_cb: F,
+    cancel_flag: Option<Arc<AtomicBool>>,
+) -> Result<u64, DencError> {
+    let input_file = File::open(&input_path)?;
+    let total_file_size = input_file.metadata()?.len();
+    let mut reader = BufReader::new(input_file);
+
+    let current_timestamp_utc = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    let temp_decrypted = tempfile::Builder::new()
+        .prefix("dual_decrypted_")
+        .tempfile()?;
+
+    let header = {
+        let temp_file = File::create(temp_decrypted.path())?;
+        let mut writer = BufWriter::new(temp_file);
+
+        let (_, header) = decrypt_stream_inner(
+            &mut reader,
+            &mut writer,
+            total_file_size,
+            credentials,
+            current_timestamp_utc,
+            progress_cb,
+            cancel_flag,
+        )?;
+        header
+    };
 
     let is_directory_manifest = header
         .manifest
@@ -588,29 +703,6 @@ pub fn decrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase() == "tar")
         .unwrap_or(false);
-
-    let temp_decrypted = tempfile::Builder::new()
-        .prefix("dual_decrypted_")
-        .tempfile()?;
-
-    {
-        let temp_file = File::create(temp_decrypted.path())?;
-        let mut writer = BufWriter::new(temp_file);
-
-        cipher::decrypt_stream_chunks(
-            &mut reader,
-            &mut writer,
-            &dek,
-            &header.base_nonce,
-            header.cipher_suite,
-            &header_digest,
-            total_cipher_payload,
-            progress_cb,
-            cancel_flag,
-        )?;
-
-        writer.flush()?;
-    }
 
     let is_tar = is_tar_archive_file(temp_decrypted.path());
     let should_unpack = (is_directory_manifest || is_tar) && !is_explicit_tar_output;
@@ -630,9 +722,6 @@ pub fn decrypt_file<P1: AsRef<Path>, P2: AsRef<Path>, F: FnMut(u64, u64)>(
         std::fs::copy(temp_decrypted.path(), output_path_ref)?;
         temp_decrypted.path().metadata()?.len()
     };
-
-    dek.zeroize();
-    recovered_shares.zeroize();
 
     Ok(decrypted_bytes)
 }
@@ -1172,5 +1261,141 @@ mod tests {
         assert_eq!(bytes, original_data.len() as u64);
         let decrypted_data = std::fs::read(decrypted_file.path()).unwrap();
         assert_eq!(decrypted_data, original_data);
+    }
+
+    #[test]
+    fn test_generic_stream_pipeline_roundtrip_and_timelock() {
+        use std::collections::HashMap;
+        use std::io::Cursor;
+
+        let original_data = b"STREAMING DUAL-CUSTODY PAYLOAD FOR GENERIC IO PIPELINE".repeat(32);
+        let unlock_time = 2_000_000_000u64;
+        let mut timelocks = HashMap::new();
+        timelocks.insert(2, unlock_time);
+
+        let signing_keypair = pqc::generate_ml_dsa_keypair().expect("ML-DSA keygen failed");
+
+        let manifest = DencManifest {
+            classification: "CONFIDENTIAL".to_string(),
+            purpose: Some("Stream Pipeline Verification".to_string()),
+            organization: Some("DualCrypt QA".to_string()),
+            created_at_utc: 1_900_000_000,
+            original_filename: Some("stream.bin".to_string()),
+            is_directory: None,
+            custodian_timelocks: Some(timelocks),
+        };
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(256),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Custodian 1".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("StreamPass#1".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Custodian 2 (Time-Locked)".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: Some(signing_keypair.private_key_base64.clone()),
+            author_label: Some("Stream Author".to_string()),
+            manifest: Some(manifest),
+        };
+
+        let mut encrypted_bytes = Vec::new();
+        let mut input_cursor = Cursor::new(original_data.as_slice());
+        let enc_res = encrypt_stream(
+            &mut input_cursor,
+            &mut encrypted_bytes,
+            original_data.len() as u64,
+            params,
+            |_, _| {},
+            None,
+        )
+        .expect("Stream encryption failed");
+
+        assert_eq!(enc_res.bytes_encrypted, original_data.len() as u64);
+        assert_eq!(enc_res.exported_shares.len(), 1);
+        assert!(enc_res.author_signature_block.is_some());
+        let share2 = enc_res.exported_shares[0].share.clone().unwrap();
+
+        let mut inspect_cursor = Cursor::new(encrypted_bytes.as_slice());
+        let inspection = inspect_stream(&mut inspect_cursor).expect("Stream inspection failed");
+        assert_eq!(inspection.version, FORMAT_VERSION_2);
+        assert_eq!(inspection.threshold_k, 2);
+        assert_eq!(inspection.total_n, 2);
+        assert_eq!(inspection.is_signature_valid, Some(true));
+        assert_eq!(
+            inspection.custodians[1].timelock_not_before_utc,
+            Some(unlock_time)
+        );
+
+        let creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("StreamPass#1".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: None,
+                direct_share: Some(share2),
+                pqc_private_key_base64: None,
+            },
+        ];
+
+        // Decryption before unlock_time must fail with TimelockActive
+        let mut early_cursor = Cursor::new(encrypted_bytes.as_slice());
+        let mut early_output = Vec::new();
+        let err = decrypt_stream(
+            &mut early_cursor,
+            &mut early_output,
+            encrypted_bytes.len() as u64,
+            creds.clone(),
+            unlock_time - 1,
+            |_, _| {},
+            None,
+        )
+        .expect_err("Early stream decryption should be rejected by timelock");
+
+        match err {
+            DencError::TimelockActive {
+                custodian_id,
+                unlock_time: got_unlock,
+                current_time,
+            } => {
+                assert_eq!(custodian_id, 2);
+                assert_eq!(got_unlock, unlock_time);
+                assert_eq!(current_time, unlock_time - 1);
+            }
+            other => panic!("Expected TimelockActive, got {:?}", other),
+        }
+
+        // Decryption at unlock_time must succeed
+        let mut valid_cursor = Cursor::new(encrypted_bytes.as_slice());
+        let mut decrypted_output = Vec::new();
+        let dec_bytes = decrypt_stream(
+            &mut valid_cursor,
+            &mut decrypted_output,
+            encrypted_bytes.len() as u64,
+            creds,
+            unlock_time,
+            |_, _| {},
+            None,
+        )
+        .expect("Unlocked stream decryption failed");
+
+        assert_eq!(dec_bytes, original_data.len() as u64);
+        assert_eq!(decrypted_output, original_data);
     }
 }
