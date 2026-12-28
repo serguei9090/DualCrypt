@@ -19,7 +19,8 @@ Before submitting a Pull Request, verify that you have satisfied all items:
    ```
 3. [ ] **Code Formatting & Linting**: Cleaned and auto-fixed with Biome and rustfmt:
    ```bash
-   biome check --write .
+   bun run lint
+   bun run lint:check
    cargo fmt --all
    ```
 4. [ ] **Memory Zeroization**: All master keys, intermediate shares, and plaintext buffers implement `zeroize::ZeroizeOnDrop` or explicit `.zeroize()` calls.
@@ -32,10 +33,16 @@ Before submitting a Pull Request, verify that you have satisfied all items:
 ## 🎨 Code Style & Quality Pipelines
 
 ### JavaScript & TypeScript (Biome)
-* **Direct Invocation**: Run `biome` directly (installed globally) without runtime wrappers.
-* **Auto-Fixing**: Always pass `--write`:
+* **Lockfile-Pinned Execution**: Biome is pinned in `package.json` and `bun.lock` to match `biome.json`. Install dependencies with `bun install --frozen-lockfile` and invoke Biome via `bun run` or `bunx` rather than a globally installed binary.
+* **Read-Only CI Parity Check**:
   ```bash
-  biome check --write .
+  bun run lint:check
+  # or: bunx biome check .
+  ```
+* **Auto-Fixing**:
+  ```bash
+  bun run lint
+  # or: bunx biome check --write .
   ```
 
 ### Rust Toolchain

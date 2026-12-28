@@ -12,7 +12,7 @@ Always use the specified tools for their respective runtimes. Do not invoke lega
 | :--- | :--- | :--- | :--- |
 | **Package Management & JS/TS Runtime** | `bun` | `bun add`, `bun run`, `bun test` | Always prefer `bun` over `npm`/`yarn`/`pnpm`. |
 | **JS/TS Execution & Runner** | `bunx` | `bunx <cmd>` | Prefer `bunx` over `npx` unless mandatory. |
-| **JS / TS Quality & Linter** | `biome` | `biome check --write <path>` | Pre-installed globally. Run directly without wrappers. |
+| **JS / TS Quality & Linter** | `biome` | `bun run lint:check`, `bun run lint`, `bunx biome check --write <path>` | Pinned in `package.json` and `bun.lock` (matching `biome.json`). Install with `bun install --frozen-lockfile` and run via `bun run` or `bunx`. |
 | **Rust Compiler & Package Manager** | `cargo` / `rustc` | `cargo check`, `cargo test`, `cargo build` | Native Rust toolchain. |
 | **Desktop Framework** | `tauri` (v2) | `bun run tauri dev`, `bun run tauri build` | OS-native WebView wrapper. |
 | **Python Helpers (Scratch only)** | `uv` | `uv run <script>` | Never use global python/pip directly. |
@@ -33,7 +33,7 @@ Always use the specified tools for their respective runtimes. Do not invoke lega
   * `docs(<scope>): <description>` for documentation updates.
 * **Pre-Commit Quality Gate & Documentation Synchronization**:
   * Before committing, always run:
-    1. `biome check --write .` (for JS/TS)
+    1. `bun run lint:check` (or `bun run lint` to auto-fix JS/TS)
     2. `cargo check` and `cargo test` (for Rust crypto core)
   * **Continuous Documentation Sync**: Whenever a new feature, UI/UX workflow, configuration tab, or architectural design is implemented or modified, **`README.md` MUST be updated** in the same commit to keep documentation 100% in sync with the codebase.
   * Ensure working directory is clean and buildable.
@@ -99,7 +99,7 @@ Always use the specified tools for their respective runtimes. Do not invoke lega
 
 1. [ ] **Rust Core**: Compiles cleanly with zero compiler warnings (`cargo check`).
 2. [ ] **Unit Tests**: All cryptographic tests pass (`cargo test` & `bun test`).
-3. [ ] **Lint & Format**: Cleaned with `biome check --write .` (and `cargo fmt`).
+3. [ ] **Lint & Format**: Verified with `bun run lint:check` (or auto-fixed with `bun run lint`) and `cargo fmt`.
 4. [ ] **Memory Inspection**: Sensitive key variables are properly dropped/zeroized.
 5. [ ] **Documentation**: `README.md` updated to reflect any new features, settings, or architectural additions.
 6. [ ] **Git State**: Clean commit created with conventional commit message.
