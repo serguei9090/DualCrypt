@@ -1,6 +1,7 @@
 import { KeyRound, Shield, Sliders } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
+import { FormField } from "../../ui/FormField";
 
 export const CryptoDefaultsPanel: React.FC = () => {
   const [defaultCipher, setDefaultCipher] = useState<"aes" | "xchacha">("aes");
@@ -72,15 +73,8 @@ export const CryptoDefaultsPanel: React.FC = () => {
           </h4>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="default-threshold-input"
-                className="text-xs font-semibold text-slate-300"
-              >
-                Default Required Threshold (k)
-              </label>
+            <FormField label="Default Required Threshold (k)">
               <input
-                id="default-threshold-input"
                 type="number"
                 min={2}
                 max={5}
@@ -88,14 +82,10 @@ export const CryptoDefaultsPanel: React.FC = () => {
                 onChange={(e) => setDefaultThreshold(Number.parseInt(e.target.value, 10) || 2)}
                 className="w-full rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
               />
-            </div>
+            </FormField>
 
-            <div className="space-y-1.5">
-              <label htmlFor="default-total-input" className="text-xs font-semibold text-slate-300">
-                Default Total Custodians (n)
-              </label>
+            <FormField label="Default Total Custodians (n)">
               <input
-                id="default-total-input"
                 type="number"
                 min={2}
                 max={5}
@@ -103,30 +93,25 @@ export const CryptoDefaultsPanel: React.FC = () => {
                 onChange={(e) => setDefaultTotal(Number.parseInt(e.target.value, 10) || 2)}
                 className="w-full rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
               />
-            </div>
+            </FormField>
           </div>
         </div>
 
         {/* Key Share Hygiene & Policy */}
         <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <KeyRound className="h-4 w-4 text-cyan-400" />
-                <span>Enforce PIN Protection for Key Shares</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Prompt administrators for password/PIN encryption when generating and exporting
-                .dkey files.
-              </p>
-            </div>
+          <FormField
+            label="Enforce PIN Protection for Key Shares"
+            layout="between"
+            labelIcon={<KeyRound className="h-4 w-4 text-cyan-400" aria-hidden="true" />}
+            description="Prompt administrators for password/PIN encryption when generating and exporting .dkey files."
+          >
             <input
               type="checkbox"
               checked={autoPinProtection}
               onChange={(e) => setAutoPinProtection(e.target.checked)}
               className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-cyan-500 focus:ring-0 cursor-pointer accent-cyan-500"
             />
-          </div>
+          </FormField>
         </div>
 
         {/* Memory Security & Zeroization Policy */}
