@@ -16,7 +16,7 @@ use denc_core::pqc::{
     PqcKeyFilePayload, PqcKeypair,
 };
 use denc_core::sss::{combine_shares, split_secret, KeyFilePayload, SecretShare};
-use denc_core::{CustodianCredential, EncryptionParams};
+use denc_core::{validate_timelocks, CustodianCredential, EncryptionParams};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Cursor, Write};
@@ -101,6 +101,10 @@ fn kdf_id_to_str(kdf_id: u8) -> String {
     }
 }
 
+/// Returns the current UTC Unix timestamp in seconds.
+///
+/// NOTE: Client-side UTC clock checks are advisory against an adversary who controls
+/// the local OS or browser clock.
 fn current_utc_timestamp() -> u64 {
     #[cfg(target_arch = "wasm32")]
     {
@@ -392,6 +396,14 @@ fn encrypt_payload_internal(
 }
 
 fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u8>, String> {
+    decrypt_payload_internal_at_time(denc_bytes, creds_json, current_utc_timestamp())
+}
+
+fn decrypt_payload_internal_at_time(
+    denc_bytes: &[u8],
+    creds_json: &str,
+    now_utc: u64,
+) -> Result<Vec<u8>, String> {
     let credentials: Vec<CustodianCredential> = serde_json::from_str(creds_json)
         .map_err(|e| format!("Invalid credentials JSON: {e}"))?;
 
@@ -399,29 +411,15 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
     let (header, header_digest, header_bytes_len) = DencHeader::deserialize(&mut reader)
         .map_err(|e| format!("Deserialize header error: {e}"))?;
 
-    // Enforce Time-Locked Recovery Shares (Dead Man's Quorum)
-    let now_utc = current_utc_timestamp();
-    if let Some(manifest) = &header.manifest {
-        if let Some(timelocks) = &manifest.custodian_timelocks {
-            for cred in &credentials {
-                if let Some(&unlock_time) = timelocks.get(&cred.custodian_id) {
-                    if now_utc < unlock_time {
-                        return Err(format!(
-                            "Custodian {} share is time-locked until UTC timestamp {} (current: {})",
-                            cred.custodian_id, unlock_time, now_utc
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    // Enforce Dead Man's Quorum timelocks & direct_share custodian ID bindings via denc-core
+    validate_timelocks(&header, &credentials, &[], now_utc).map_err(|e| e.to_string())?;
 
     let total_cipher_payload = (denc_bytes.len() as u64).saturating_sub(header_bytes_len as u64);
     let mut recovered_shares = Vec::new();
 
-    for cred in credentials {
-        if let Some(share) = cred.direct_share {
-            recovered_shares.push(share);
+    for cred in &credentials {
+        if let Some(share) = &cred.direct_share {
+            recovered_shares.push(share.clone());
             continue;
         }
 
@@ -471,6 +469,10 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
             }
         }
     }
+
+    // Re-validate timelocks against every recovered share.id before reconstructing DEK
+    validate_timelocks(&header, &credentials, &recovered_shares, now_utc)
+        .map_err(|e| e.to_string())?;
 
     if (recovered_shares.len() as u8) < header.threshold_k {
         return Err(format!(
@@ -861,5 +863,123 @@ mod tests {
             unlocked_pqc.pqc_private_key_base64.as_deref(),
             Some(kem_kp.private_key_base64.as_str())
         );
+    }
+
+    #[test]
+    fn test_wasm_timelock_enforced_before_unlock_and_rejects_spoofed_share_id() {
+        use std::collections::HashMap;
+
+        let payload = b"WASM Dead Man's Quorum time-locked secret payload";
+        let unlock_time = 2_000_000_000u64;
+        let mut timelocks = HashMap::new();
+        timelocks.insert(2, unlock_time);
+
+        let manifest = DencManifest {
+            classification: "TOP_SECRET".to_string(),
+            purpose: Some("WASM Timelock Test".to_string()),
+            organization: None,
+            created_at_utc: 1_900_000_000,
+            original_filename: Some("vault.bin".to_string()),
+            is_directory: None,
+            custodian_timelocks: Some(timelocks),
+        };
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(65536),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Alice".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("AlicePass#1".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Bob (Locked)".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: Some(manifest),
+        };
+
+        let params_json = serde_json::to_string(&params).unwrap();
+        let enc = encrypt_payload_internal(payload, &params_json).expect("WASM encrypt failed");
+
+        let bob_share = enc
+            .exported_shares
+            .iter()
+            .find(|s| s.custodian_id == 2)
+            .and_then(|s| s.share.clone())
+            .expect("Expected Bob's share");
+
+        // 1. Before unlock_time with real ID -> blocked by timelock
+        let valid_creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("AlicePass#1".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: None,
+                direct_share: Some(bob_share.clone()),
+                pqc_private_key_base64: None,
+            },
+        ];
+        let valid_creds_json = serde_json::to_string(&valid_creds).unwrap();
+
+        let err = decrypt_payload_internal_at_time(
+            &enc.encrypted_bytes,
+            &valid_creds_json,
+            unlock_time - 1,
+        )
+        .expect_err("WASM decrypt before unlock_time must fail");
+        assert!(
+            err.contains("time-locked"),
+            "Expected timelock error, got: {err}"
+        );
+
+        // 2. Before unlock_time with spoofed custodian_id=99 -> blocked by ID mismatch
+        let spoofed_creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("AlicePass#1".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 99,
+                passphrase: None,
+                direct_share: Some(bob_share),
+                pqc_private_key_base64: None,
+            },
+        ];
+        let spoofed_creds_json = serde_json::to_string(&spoofed_creds).unwrap();
+
+        let err = decrypt_payload_internal_at_time(
+            &enc.encrypted_bytes,
+            &spoofed_creds_json,
+            unlock_time - 1,
+        )
+        .expect_err("WASM decrypt with spoofed direct_share ID must fail");
+        assert!(
+            err.contains("Custodian ID mismatch"),
+            "Expected Custodian ID mismatch error, got: {err}"
+        );
+
+        // 3. At/after unlock_time with real ID -> succeeds
+        let decrypted =
+            decrypt_payload_internal_at_time(&enc.encrypted_bytes, &valid_creds_json, unlock_time)
+                .expect("WASM decrypt at unlock_time should succeed");
+        assert_eq!(decrypted, payload);
     }
 }
