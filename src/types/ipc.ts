@@ -58,3 +58,13 @@ export interface DecryptResponse {
   bytes_decrypted: number;
   decrypted_bytes?: Uint8Array;
 }
+
+export interface VerifyCustodianRequest {
+  input_path: string;
+  credential: DecryptCredentialRequest;
+  file_bytes?: Uint8Array;
+}
+
+export interface VerifyCustodianResponse {
+  verified: boolean;
+}

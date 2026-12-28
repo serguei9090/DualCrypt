@@ -2,7 +2,7 @@ pub mod commands;
 pub mod state;
 
 use commands::app::{check_path_collision, get_cli_launch_file};
-use commands::decrypt::{cancel_active_job, start_decryption};
+use commands::decrypt::{cancel_active_job, start_decryption, verify_custodian_credential};
 use commands::email::{
     load_smtp_config, save_smtp_config, send_custodian_key_email, test_smtp_connection,
 };
@@ -33,6 +33,7 @@ pub fn run() {
             inspect_denc_file,
             start_encryption,
             start_decryption,
+            verify_custodian_credential,
             cancel_active_job,
             save_keyfile,
             save_all_keyfiles_zip,
