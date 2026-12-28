@@ -133,6 +133,17 @@ export const App: React.FC = () => {
   const encryptQuorum = useQuorumState(2, 2);
   const decryptQuorum = useQuorumState(2, 2);
 
+  // Pre-flight readiness validation for Encrypt mode
+  const encryptPreflightIssues = useMemo(() => {
+    const issues = [...quorum.encryptReadinessIssues];
+    if (enableAuthorSignature && !authorSigningKeyBase64.trim()) {
+      issues.push("ML-DSA-65 signing key is required when author signature is enabled");
+    }
+    return issues;
+  }, [quorum.encryptReadinessIssues, enableAuthorSignature, authorSigningKeyBase64]);
+
+  const canStartEncryption = Boolean(filePath && fileName) && encryptPreflightIssues.length === 0;
+
   // Job Streaming
   const job = useCryptoJob();
   const [activeJobTab, setActiveJobTab] = useState<"encrypt" | "decrypt" | null>(null);

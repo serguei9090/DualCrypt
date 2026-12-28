@@ -47,6 +47,8 @@ interface CustodianCardProps {
   isVerified: boolean;
   mode: "encrypt_setup" | "decrypt_unlock";
   resetKey?: number;
+  initialPassphrase?: string;
+  initialPublicKeyBase64?: string;
   timelockNotBeforeUtc?: number;
   onCredentialSubmit: (data: {
     custodianId: number;
@@ -64,6 +66,7 @@ interface CustodianCardProps {
     publicKeyBase64?: string;
     timelockNotBeforeUtc?: number;
   }) => void;
+  onEdit?: () => void;
   onAirGapClick?: (custodianId: number) => void;
 }
 
@@ -74,16 +77,19 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   isVerified,
   mode,
   resetKey = 0,
+  initialPassphrase,
+  initialPublicKeyBase64,
   timelockNotBeforeUtc,
   onCredentialSubmit,
   onUpdateSetup,
+  onEdit,
   onAirGapClick,
 }) => {
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
     authType === ("postquantum" as unknown) ? "pqc" : authType,
   );
   const [currentLabel, setCurrentLabel] = useState(label);
-  const [passphrase, setPassphrase] = useState("");
+  const [passphrase, setPassphrase] = useState(initialPassphrase ?? "");
   const [confirmPassphrase, setConfirmPassphrase] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -107,14 +113,16 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   const [hardwareError, setHardwareError] = useState<string | null>(null);
 
   // Post-Quantum ML-KEM State
-  const [pqcMode, setPqcMode] = useState<"auto" | "existing">("auto");
-  const [pqcPublicKey, setPqcPublicKey] = useState("");
+  const [pqcMode, setPqcMode] = useState<"auto" | "existing">(
+    initialPublicKeyBase64 ? "existing" : "auto",
+  );
+  const [pqcPublicKey, setPqcPublicKey] = useState(initialPublicKeyBase64 ?? "");
   const [pqcPubFileName, setPqcPubFileName] = useState<string | null>(null);
   const [pqcPrivateKey, setPqcPrivateKey] = useState("");
   const [pqcError, setPqcError] = useState<string | null>(null);
 
   // Time-Lock Recovery State
-  const [isTimelockEnabled, setIsTimelockEnabled] = useState(false);
+  const [isTimelockEnabled, setIsTimelockEnabled] = useState(Boolean(timelockNotBeforeUtc));
   const [timelockDate, setTimelockDate] = useState(() => {
     const d = new Date(Date.now() + 30 * 86400000);
     return d.toISOString().slice(0, 16);
@@ -585,6 +593,17 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     }
   };
 
+  const confirmedMethodSummary = (() => {
+    if (selectedMethod === "passphrase") return "Passphrase set";
+    if (selectedMethod === "keyfile") return "Key File (.dkey)";
+    if (selectedMethod === "yubikey") return "YubiKey Hardware Token";
+    if (selectedMethod === "pqc" || selectedMethod === ("postquantum" as unknown)) {
+      return pqcMode === "existing" ? "Post-Quantum (Recipient Key)" : "Post-Quantum (ML-KEM-768)";
+    }
+    if (selectedMethod === "otp") return "OTP Challenge Verified";
+    return "Credential Configured";
+  })();
+
   return (
     <div
       className={cn(
@@ -600,7 +619,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
             P{custodianId}
           </span>
           <div>
-            {mode === "encrypt_setup" ? (
+            {mode === "encrypt_setup" && !isVerified ? (
               <input
                 type="text"
                 value={currentLabel}
@@ -615,7 +634,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 className="bg-transparent font-semibold text-sm text-slate-100 focus:outline-none focus:underline"
               />
             ) : (
-              <h4 className="text-sm font-semibold text-slate-100">{label}</h4>
+              <h4 className="text-sm font-semibold text-slate-100">
+                {mode === "encrypt_setup" ? currentLabel : label}
+              </h4>
             )}
             <span className="text-[11px] text-slate-400 font-mono">
               Custodian Quadrant #{custodianId}
@@ -625,7 +646,14 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
 
         {isVerified && (
           <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-mono font-medium text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" /> VERIFIED
+            <CheckCircle2 className="h-3.5 w-3.5" />{" "}
+            {mode === "encrypt_setup" ? "Confirmed" : "VERIFIED"}
+          </span>
+        )}
+
+        {!isVerified && mode === "encrypt_setup" && !timelockNotBeforeUtc && (
+          <span className="rounded-full border border-amber-500/30 bg-amber-950/60 px-2.5 py-0.5 text-[11px] font-mono font-medium text-amber-400">
+            Pending
           </span>
         )}
 
@@ -1420,6 +1448,22 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 </div>
               )}
             </>
+          )}
+        </div>
+      ) : mode === "encrypt_setup" ? (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-xs text-slate-200 bg-slate-950/70 border border-slate-800/80 rounded-xl px-3 py-2.5 font-mono">
+            <Check className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>{confirmedMethodSummary}</span>
+          </div>
+          {onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            >
+              Edit
+            </button>
           )}
         </div>
       ) : (
