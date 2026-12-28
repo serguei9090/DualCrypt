@@ -2,6 +2,8 @@ import jsQR from "jsqr";
 import { AlertCircle, Camera, CheckCircle2, Clipboard, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AirGapFrameCollector, type CollectorProgress } from "../../lib/airgapProtocol";
+import { AlertBanner } from "../ui/AlertBanner";
+import { ProgressBar } from "../ui/ProgressBar";
 
 interface QrCameraScannerProps<T> {
   onCompleted: (payload: T) => void;
@@ -172,12 +174,12 @@ export function QrCameraScanner<T>({
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
               <AlertCircle className="w-6 h-6" />
             </div>
-            <div className="space-y-1">
+            <AlertBanner className="space-y-1">
               <div className="text-xs font-bold text-rose-400">Webcam Not Accessible</div>
               <p className="text-[11px] text-slate-400 font-sans max-w-[260px] leading-relaxed">
                 {streamError}
               </p>
-            </div>
+            </AlertBanner>
             <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
@@ -234,12 +236,19 @@ export function QrCameraScanner<T>({
         </div>
 
         {/* Capture Progress Meter */}
-        <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-150"
-            style={{ width: `${collectorProgress.percentage}%` }}
-          />
-        </div>
+        <ProgressBar
+          value={Math.round(collectorProgress.percentage)}
+          min={0}
+          max={100}
+          label="QR frame capture progress"
+          valueText={
+            collectorProgress.totalCount > 0
+              ? `${collectorProgress.receivedCount} of ${collectorProgress.totalCount} frames captured (${Math.round(collectorProgress.percentage)}%)`
+              : `${Math.round(collectorProgress.percentage)}%`
+          }
+          className="w-full h-2 bg-slate-800 rounded-full overflow-hidden"
+          barClassName="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-150"
+        />
 
         <div aria-live="polite" aria-atomic="true">
           {collectorProgress.completed ? (

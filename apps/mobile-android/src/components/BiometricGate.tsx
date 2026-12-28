@@ -17,6 +17,7 @@ import {
 } from "../lib/cryptoVault";
 import { type AuthConfig, saveAuthConfig } from "../lib/vaultStorage";
 import { ResetVaultModal } from "./ResetVaultModal";
+import { AlertBanner } from "./ui/AlertBanner";
 
 export function sanitizePinInput(value: string): string {
   return value.replace(/\D/g, "").slice(0, 8);
@@ -372,9 +373,9 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
           </label>
 
           {setupError && (
-            <p className="text-xs text-rose-400 font-mono text-center" role="alert">
+            <AlertBanner as="p" className="text-xs text-rose-400 font-mono text-center">
               {setupError}
-            </p>
+            </AlertBanner>
           )}
 
           <button
@@ -511,13 +512,10 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
         </form>
 
         {unlockError && (
-          <div
-            role="alert"
-            className="mt-3 p-3 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-xs flex items-start gap-2 text-left"
-          >
+          <AlertBanner className="mt-3 p-3 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-xs flex items-start gap-2 text-left">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <p className="font-mono text-[11px]">{unlockError}</p>
-          </div>
+          </AlertBanner>
         )}
 
         {/* Reset Vault Text Button */}

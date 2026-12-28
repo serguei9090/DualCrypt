@@ -37,6 +37,8 @@ import {
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
 import type { AuthType } from "../../types/container";
+import { AlertBanner } from "../ui/AlertBanner";
+import { useAnnounce } from "../ui/LiveAnnouncer";
 
 export type AuthMethod = AuthType;
 
@@ -85,6 +87,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   onEdit,
   onAirGapClick,
 }) => {
+  const announce = useAnnounce();
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
     authType === ("postquantum" as unknown) ? "pqc" : authType,
   );
@@ -195,12 +198,18 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     try {
       const tokens = await listHardwareTokens();
       setDetectedTokens(tokens);
+      announce(
+        tokens.length > 0
+          ? `Hardware token detected: ${tokens[0].product_name}.`
+          : "No hardware token detected.",
+      );
     } catch {
       setDetectedTokens([]);
+      announce("No hardware token detected.");
     } finally {
       setIsScanningTokens(false);
     }
-  }, []);
+  }, [announce]);
 
   useEffect(() => {
     if (selectedMethod === "yubikey") {
@@ -558,6 +567,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
       }
       clearCopyFeedback();
       setCopied(true);
+      announce("Custodian passphrase copied to clipboard.");
       copyTimeoutRef.current = setTimeout(() => {
         setCopied(false);
         copyTimeoutRef.current = null;
@@ -1064,7 +1074,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pinError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pinError}</p>
+                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                          {pinError}
+                        </AlertBanner>
                       )}
                     </div>
                   )}
@@ -1128,7 +1140,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                     )}
 
                     {hardwareError && (
-                      <p className="text-[11px] text-rose-400 font-mono">{hardwareError}</p>
+                      <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                        {hardwareError}
+                      </AlertBanner>
                     )}
                   </div>
                 </div>
@@ -1254,7 +1268,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pqcError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pqcError}</p>
+                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                          {pqcError}
+                        </AlertBanner>
                       )}
                     </div>
                   ) : (
@@ -1331,7 +1347,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pqcError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pqcError}</p>
+                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                          {pqcError}
+                        </AlertBanner>
                       )}
                     </div>
                   )}

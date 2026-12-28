@@ -29,6 +29,9 @@ import {
 import { cn, formatBytes } from "../../lib/utils";
 import type { ExportedShare } from "../../types/container";
 import { AccessibleDialog } from "../dialogs/AccessibleDialog";
+import { AlertBanner } from "../ui/AlertBanner";
+import { useAnnounce } from "../ui/LiveAnnouncer";
+import { StatusMessage } from "../ui/StatusMessage";
 
 interface CompleteDialogProps {
   title: string;
@@ -68,6 +71,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
   onEnrollPhone,
 }) => {
   const capabilities = useRuntimeCapabilities();
+  const announce = useAnnounce();
   const [internalSavedStatus, setInternalSavedStatus] = useState<Record<number, string>>({});
   const [internalZipSavedPath, setInternalZipSavedPath] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -180,6 +184,11 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
   const handleCopyText = (text: string, keyId: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(keyId);
+    announce(
+      keyId.startsWith("pub-")
+        ? "Public key copied to clipboard."
+        : "Private key copied to clipboard.",
+    );
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
@@ -448,9 +457,9 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
       )}
 
       {saveError && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-950/40 p-3 text-xs text-rose-300 font-mono">
+        <AlertBanner className="rounded-xl border border-rose-500/30 bg-rose-950/40 p-3 text-xs text-rose-300 font-mono">
           {saveError}
-        </div>
+        </AlertBanner>
       )}
 
       {/* Primary Encrypted Container / Decrypted File Action Card */}
@@ -802,7 +811,9 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
           (emailSuccessMsg ? (
             <div className="space-y-4 text-center py-4">
               <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
-              <p className="text-xs text-emerald-300 font-mono">{emailSuccessMsg}</p>
+              <StatusMessage as="p" className="text-xs text-emerald-300 font-mono">
+                {emailSuccessMsg}
+              </StatusMessage>
               <button
                 type="button"
                 onClick={() => setEmailModalShare(null)}

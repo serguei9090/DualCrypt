@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Pause, Play, Sliders } from "lucide-react";
 import QRCode from "qrcode";
 import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ProgressBar } from "../ui/ProgressBar";
 
 const MIN_FPS = 1;
 const MAX_FPS = 3;
@@ -154,7 +155,14 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
         </div>
 
         {/* Multi-Segment Visual Progress Tracker */}
-        <div className="flex gap-1 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+        <ProgressBar
+          value={displayFrameNumber}
+          min={frames.length > 0 ? 1 : 0}
+          max={Math.max(1, frames.length)}
+          label="QR stream frame progress"
+          valueText={`Frame ${displayFrameNumber} of ${frames.length}`}
+          className="flex gap-1 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden"
+        >
           {frames.map((_, idx) => (
             <div
               // biome-ignore lint/suspicious/noArrayIndexKey: Fixed frame stream index
@@ -166,7 +174,7 @@ export const AnimatedQrStream: React.FC<AnimatedQrStreamProps> = ({
               }`}
             />
           ))}
-        </div>
+        </ProgressBar>
 
         {/* Controls */}
         <div className="flex items-center justify-between gap-2 pt-1">
