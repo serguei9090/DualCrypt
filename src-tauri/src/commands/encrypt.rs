@@ -174,6 +174,10 @@ pub async fn start_encryption(
         _ => CipherSuite::Aes256Gcm,
     };
 
+    let input_paths = request.resolved_input_paths();
+    let output_path = request.output_path.clone();
+    let job_id_clone = job_id.clone();
+
     let params = EncryptionParams {
         cipher,
         threshold_k: request.threshold_k,
@@ -184,10 +188,6 @@ pub async fn start_encryption(
         author_label: request.author_label,
         manifest: request.manifest,
     };
-
-    let input_paths = request.resolved_input_paths();
-    let output_path = request.output_path.clone();
-    let job_id_clone = job_id.clone();
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let cancel_flag_watcher = cancel_flag.clone();
