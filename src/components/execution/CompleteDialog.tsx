@@ -40,6 +40,11 @@ interface CompleteDialogProps {
   isDecryption?: boolean;
   decryptedBytes?: Uint8Array;
   decryptedFilename?: string;
+  savedStatus?: Record<number, string>;
+  onShareExported?: (custodianId: number, statusLabel: string) => void;
+  zipSavedPath?: string | null;
+  onZipSaved?: (path: string, shareIds: number[]) => void;
+  onOpenSettings?: () => void;
   onDone: () => void;
   onEnrollPhone?: (share: ExportedShare) => void;
 }
@@ -54,15 +59,63 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
   isDecryption = false,
   decryptedBytes,
   decryptedFilename,
+  savedStatus: controlledSavedStatus,
+  onShareExported,
+  zipSavedPath: controlledZipSavedPath,
+  onZipSaved,
+  onOpenSettings,
   onDone,
   onEnrollPhone,
 }) => {
   const capabilities = useRuntimeCapabilities();
-  const [savedStatus, setSavedStatus] = useState<Record<number, string>>({});
-  const [zipSavedPath, setZipSavedPath] = useState<string | null>(null);
+  const [internalSavedStatus, setInternalSavedStatus] = useState<Record<number, string>>({});
+  const [internalZipSavedPath, setInternalZipSavedPath] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [containerDownloaded, setContainerDownloaded] = useState(false);
+  const [confirmBackup, setConfirmBackup] = useState(false);
+
+  const savedStatus = controlledSavedStatus ?? internalSavedStatus;
+  const zipSavedPath =
+    controlledZipSavedPath !== undefined ? controlledZipSavedPath : internalZipSavedPath;
+
+  const unexportedCount = isDecryption
+    ? 0
+    : exportedShares.filter((s) => !savedStatus[s.custodian_id]).length;
+
+  const markShareExported = (custodianId: number, statusLabel: string) => {
+    if (onShareExported) {
+      onShareExported(custodianId, statusLabel);
+    } else {
+      setInternalSavedStatus((prev) => ({
+        ...prev,
+        [custodianId]: statusLabel,
+      }));
+    }
+  };
+
+  const markZipSaved = (fname: string) => {
+    const shareIds = exportedShares.map((s) => s.custodian_id);
+    if (onZipSaved) {
+      onZipSaved(fname, shareIds);
+    } else {
+      setInternalZipSavedPath(fname);
+      setInternalSavedStatus((prev) => {
+        const next = { ...prev };
+        for (const id of shareIds) {
+          if (!next[id]) {
+            next[id] = `Included in ${fname}`;
+          }
+        }
+        return next;
+      });
+    }
+  };
+
+  const handleEnrollPhone = (share: ExportedShare) => {
+    markShareExported(share.custodian_id, "Enrolled via QR");
+    onEnrollPhone?.(share);
+  };
 
   // PIN protection per share
   const [sharePins, setSharePins] = useState<Record<number, string>>({});
@@ -111,9 +164,17 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
 
   useEffect(() => {
     if (!capabilities.supportsSmtp) return;
-    loadSmtpConfig().then((cfg) => {
-      if (cfg) setSmtpConfig(cfg);
-    });
+    let active = true;
+    loadSmtpConfig()
+      .then((cfg) => {
+        if (active) setSmtpConfig(cfg);
+      })
+      .catch(() => {
+        if (active) setSmtpConfig(null);
+      });
+    return () => {
+      active = false;
+    };
   }, [capabilities.supportsSmtp]);
 
   const handleCopyText = (text: string, keyId: string) => {
@@ -158,10 +219,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
           }
 
           const fname = path.split(/[\\/]/).pop() || path;
-          setSavedStatus((prev) => ({
-            ...prev,
-            [share.custodian_id]: `${fname}${pin ? " (PIN Protected)" : ""}`,
-          }));
+          markShareExported(share.custodian_id, `${fname}${pin ? " (PIN Protected)" : ""}`);
         }
       } else {
         const defaultFilename = isPqc
@@ -196,10 +254,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         downloadAnchor.click();
         downloadAnchor.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
-        setSavedStatus((prev) => ({
-          ...prev,
-          [share.custodian_id]: `${defaultFilename}${pin ? " (PIN Protected)" : ""}`,
-        }));
+        markShareExported(share.custodian_id, `${defaultFilename}${pin ? " (PIN Protected)" : ""}`);
       }
     } catch (err) {
       console.error("Save error:", err);
@@ -267,7 +322,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         if (path) {
           await saveAllKeyFilesZip(path, exportedShares, sharePins);
           const fname = path.split(/[\\/]/).pop() || path;
-          setZipSavedPath(fname);
+          markZipSaved(fname);
         }
       } else {
         const { createWebKeyFilesZip } = await import("../../lib/webCrypto");
@@ -281,7 +336,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         downloadAnchor.click();
         downloadAnchor.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
-        setZipSavedPath("all_custodian_keys.zip");
+        markZipSaved("all_custodian_keys.zip");
       }
     } catch (err) {
       console.error("Bulk save error:", err);
@@ -294,6 +349,9 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
     setRecipientEmail("");
     setCustomNote("");
     setEmailSuccessMsg(null);
+    loadSmtpConfig()
+      .then((cfg) => setSmtpConfig(cfg))
+      .catch(() => setSmtpConfig(null));
   };
 
   const handleSendEmail = async (e: React.FormEvent) => {
@@ -340,10 +398,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
       });
 
       setEmailSuccessMsg(res);
-      setSavedStatus((prev) => ({
-        ...prev,
-        [emailModalShare.custodian_id]: `Emailed to ${recipientEmail}`,
-      }));
+      markShareExported(emailModalShare.custodian_id, `Emailed to ${recipientEmail}`);
     } catch (err) {
       setSaveError(`Failed to send email: ${String(err)}`);
     } finally {
@@ -363,6 +418,34 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
           <p className="text-xs text-slate-400">{message}</p>
         </div>
       </div>
+
+      {/* Unsaved Custodian Shares Guard Banner */}
+      {!isDecryption && exportedShares.length > 0 && unexportedCount > 0 && (
+        <div
+          role="alert"
+          data-testid="unsaved-shares-banner"
+          className="w-full rounded-xl bg-amber-950/30 border border-amber-600/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0" />
+            <p className="text-xs sm:text-sm text-amber-200/95">
+              {unexportedCount} of {exportedShares.length} custodian{" "}
+              {exportedShares.length === 1 ? "share" : "shares"}{" "}
+              {unexportedCount === 1 ? "is" : "are"} not exported yet. You can open Settings to
+              configure SMTP and return here without losing keys.
+            </p>
+          </div>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="shrink-0 px-3 py-1.5 rounded-lg border border-amber-500/50 text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 text-xs font-semibold transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:outline-none"
+            >
+              Open Settings
+            </button>
+          )}
+        </div>
+      )}
 
       {saveError && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-950/40 p-3 text-xs text-rose-300 font-mono">
@@ -685,7 +768,7 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                     {onEnrollPhone && (
                       <button
                         type="button"
-                        onClick={() => onEnrollPhone(s)}
+                        onClick={() => handleEnrollPhone(s)}
                         className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold bg-cyan-950/40 hover:bg-cyan-900/60 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 hover:border-cyan-400 transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
                         title="Display QR code for the Android Authenticator App to scan and store"
                       >
@@ -738,14 +821,28 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                 {!smtpConfig && (
                   <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 flex items-start gap-2.5">
                     <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="font-semibold text-rose-300">
-                        SMTP Email Server Not Configured
+                    <div className="space-y-2">
+                      <div>
+                        <div className="font-semibold text-rose-300">
+                          SMTP Email Server Not Configured
+                        </div>
+                        <p className="text-[11px] text-slate-300 mt-0.5">
+                          The outbound SMTP email server has not been configured yet. Configure your
+                          email server credentials in Settings and return here without losing keys.
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-300 mt-0.5">
-                        The outbound SMTP email server has not been configured yet. Please configure
-                        your email server credentials in the Settings tab before sending keys.
-                      </p>
+                      {onOpenSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailModalShare(null);
+                            onOpenSettings();
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          Open Settings
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -834,14 +931,48 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         </div>
       )}
 
-      {/* Done Button */}
-      <div className="pt-2 border-t border-slate-800">
+      {/* Start New Job Footer with Unsaved Key Backup Guard */}
+      <div className="pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {unexportedCount > 0 ? (
+          <label
+            htmlFor="confirm-shares-exported"
+            className="inline-flex items-center gap-2.5 cursor-pointer select-none"
+          >
+            <input
+              id="confirm-shares-exported"
+              type="checkbox"
+              checked={confirmBackup}
+              onChange={(e) => setConfirmBackup(e.target.checked)}
+              className="w-4 h-4 rounded bg-slate-900 border-slate-600 accent-emerald-500 cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            />
+            <span className="text-xs sm:text-sm text-slate-300">
+              I have exported or emailed all custodian shares
+            </span>
+          </label>
+        ) : !isDecryption && exportedShares.length > 0 ? (
+          <div className="inline-flex items-center gap-2 text-xs sm:text-sm text-emerald-300 font-medium">
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>
+              All {exportedShares.length} custodian{" "}
+              {exportedShares.length === 1 ? "share" : "shares"} exported
+            </span>
+          </div>
+        ) : (
+          <div />
+        )}
+
         <button
           type="button"
+          disabled={unexportedCount > 0 && !confirmBackup}
           onClick={onDone}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-3.5 text-xs font-bold text-white transition-colors shadow-lg cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
+          className={cn(
+            "inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none",
+            unexportedCount > 0 && !confirmBackup
+              ? "bg-slate-800/70 text-slate-500 border border-slate-700/60 cursor-not-allowed"
+              : "bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500/60 shadow-lg shadow-emerald-950/50 cursor-pointer",
+          )}
         >
-          <span>Return to Workspace</span>
+          <span>Start New Job</span>
           <ArrowRight className="h-4 w-4" />
         </button>
       </div>

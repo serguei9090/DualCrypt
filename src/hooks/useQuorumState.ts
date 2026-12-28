@@ -103,6 +103,7 @@ export function useQuorumState(initialK = 2, initialN = 2) {
         isVerified: false,
         passphrase: undefined,
         shareDataJson: undefined,
+        pqcPrivateKeyBase64: undefined,
       })),
     );
   };

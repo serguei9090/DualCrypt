@@ -7,11 +7,11 @@ import type { ActiveTab } from "./TabNav";
 interface HeaderProps {
   activeTab?: ActiveTab;
   onTabChange?: (tab: ActiveTab) => void;
+  disabled?: boolean;
 }
 
-export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
+export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled = false }) => {
   const capabilities = useRuntimeCapabilities();
-
   return (
     <header className="border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md px-6 py-4">
       <div className="flex items-center justify-between">
@@ -84,18 +84,26 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
           {onTabChange && (
             <button
               type="button"
+              disabled={disabled}
+              aria-label="Open Settings"
               onClick={() => onTabChange("settings")}
               className={cn(
-                "flex items-center justify-center p-2 rounded-lg border transition-all cursor-pointer",
+                "flex items-center justify-center p-2 rounded-lg border transition-all",
+                disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
                 activeTab === "settings"
                   ? "border-purple-500/50 bg-purple-500/20 text-purple-300 shadow-[0_0_15px_rgba(168,85,247,0.35)]"
                   : "border-slate-800 bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:border-slate-700 hover:bg-slate-800",
               )}
-              title="Settings, SMTP & Defaults"
+              title={
+                disabled
+                  ? "Wait for active cryptographic job to finish before opening Settings"
+                  : "Settings, SMTP & Defaults"
+              }
             >
               <Settings
                 className={cn(
-                  "h-4 w-4 transition-transform duration-300 hover:rotate-45",
+                  "h-4 w-4 transition-transform duration-300",
+                  !disabled && "hover:rotate-45",
                   activeTab === "settings" && "text-purple-300",
                 )}
               />
