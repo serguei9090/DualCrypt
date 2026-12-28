@@ -120,7 +120,7 @@ export const SettingsTab: React.FC = () => {
             <div className="text-xs font-bold text-slate-300">DualCrypt Workstation Vault</div>
             <p className="text-[11px] text-slate-500 leading-relaxed">
               All settings and tokens are isolated to this local workstation. No telemetry or
-              telemetry credentials are transmitted to any external server.
+              credentials are transmitted to any external server.
             </p>
           </div>
         </div>

@@ -795,6 +795,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         <input
                           id={`passphrase-input-${custodianId}`}
                           type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           placeholder="Set custodian passphrase..."
                           value={passphrase}
                           onChange={(e) => {
@@ -819,14 +821,14 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         />
                         <button
                           type="button"
-                          aria-label="Toggle passphrase visibility"
+                          aria-label={showPassword ? "Hide passphrase" : "Show passphrase"}
                           onClick={() => setShowPassword(!showPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           {showPassword ? (
-                            <EyeOff className="h-4 w-4" />
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
                         </button>
                       </div>
@@ -883,6 +885,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         <input
                           id={`passphrase-confirm-${custodianId}`}
                           type={showConfirmPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           aria-label="Confirm custodian passphrase..."
                           placeholder="Confirm custodian passphrase..."
                           value={confirmPassphrase}
@@ -907,14 +911,18 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         />
                         <button
                           type="button"
-                          aria-label="Toggle confirm passphrase visibility"
+                          aria-label={
+                            showConfirmPassword
+                              ? "Hide confirm passphrase"
+                              : "Show confirm passphrase"
+                          }
                           onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           {showConfirmPassword ? (
-                            <EyeOff className="h-4 w-4" />
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
                         </button>
                       </div>
@@ -966,6 +974,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       <div className="relative">
                         <input
                           type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           placeholder="Enter custodian passphrase to unlock share..."
                           value={passphrase}
                           onChange={(e) => setPassphrase(e.target.value)}
@@ -974,13 +984,14 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         />
                         <button
                           type="button"
+                          aria-label={showPassword ? "Hide passphrase" : "Show passphrase"}
                           onClick={() => setShowPassword(!showPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           {showPassword ? (
-                            <EyeOff className="h-4 w-4" />
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
                         </button>
                       </div>
@@ -1009,8 +1020,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         Exportable Key File (.dkey)
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        An armored `.dkey` file will be generated for this custodian upon
-                        encryption.
+                        An armored <code className="font-mono text-slate-300">.dkey</code> file will
+                        be generated for this custodian upon encryption.
                       </p>
                       <button
                         type="button"
@@ -1046,6 +1057,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           <div className="flex gap-2">
                             <input
                               type="password"
+                              autoComplete="new-password"
+                              data-lpignore="true"
                               value={keyFilePin}
                               onChange={(e) => setKeyFilePin(e.target.value)}
                               onKeyDown={(e) => e.key === "Enter" && handleUnlockPinProtectedKey()}
@@ -1184,7 +1197,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           </p>
                           <p className="text-[11px] text-slate-400">
                             A fresh NIST FIPS 203 ML-KEM-768 keypair will be generated
-                            automatically. You will receive the `.pqc` private key on completion.
+                            automatically. You will receive the{" "}
+                            <code className="font-mono text-slate-300">.pqc</code> private key on
+                            completion.
                           </p>
                           <button
                             type="button"
@@ -1311,6 +1326,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           <div className="flex gap-2">
                             <input
                               type="password"
+                              autoComplete="new-password"
+                              data-lpignore="true"
                               value={keyFilePin}
                               onChange={(e) => setKeyFilePin(e.target.value)}
                               onKeyDown={(e) =>

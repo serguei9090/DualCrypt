@@ -121,8 +121,7 @@ export const CryptoDefaultsPanel: React.FC = () => {
             <span className="font-bold text-emerald-400">Zero-Trust Memory Hygiene Guarantee</span>
             <p className="text-slate-400 leading-relaxed">
               All master keys, reconstructed secret shares, and intermediate cryptographic buffers
-              implement <code className="text-emerald-300 font-mono">ZeroizeOnDrop</code> and are
-              purged from physical RAM immediately upon job termination.
+              are automatically wiped from memory immediately when a job finishes.
             </p>
           </div>
         </div>
