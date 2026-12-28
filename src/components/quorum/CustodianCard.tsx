@@ -1,10 +1,13 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  AlertCircle,
   AlertTriangle,
   Atom,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Cpu,
   Eye,
   EyeOff,
@@ -14,11 +17,17 @@ import {
   RefreshCw,
   Shield,
   Smartphone,
+  Sparkles,
   Upload,
   Zap,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  evaluatePassphraseStrength,
+  generateStrongPassphrase,
+  validateSetupPassphrase,
+} from "../../lib/passphraseStrength";
 import {
   isTauriEnvironment,
   listHardwareTokens,
@@ -37,6 +46,7 @@ interface CustodianCardProps {
   authType: AuthMethod;
   isVerified: boolean;
   mode: "encrypt_setup" | "decrypt_unlock";
+  resetKey?: number;
   timelockNotBeforeUtc?: number;
   onCredentialSubmit: (data: {
     custodianId: number;
@@ -63,6 +73,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   authType,
   isVerified,
   mode,
+  resetKey = 0,
   timelockNotBeforeUtc,
   onCredentialSubmit,
   onUpdateSetup,
@@ -73,7 +84,13 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   );
   const [currentLabel, setCurrentLabel] = useState(label);
   const [passphrase, setPassphrase] = useState("");
+  const [confirmPassphrase, setConfirmPassphrase] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [capsLockActive, setCapsLockActive] = useState(false);
+  const [isPassphraseFocused, setIsPassphraseFocused] = useState(false);
+  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [keyFileName, setKeyFileName] = useState<string | null>(null);
   const [keyFilePath, setKeyFilePath] = useState<string | null>(null);
   const [rawKeyFileContent, setRawKeyFileContent] = useState<string | null>(null);
@@ -459,9 +476,102 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     });
   };
 
-  const handlePassphraseSubmit = () => {
+  const clearCopyFeedback = useCallback(() => {
+    if (copyTimeoutRef.current !== null) {
+      clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = null;
+    }
+    setCopied(false);
+  }, []);
+
+  const clearPassphraseAuxState = useCallback(() => {
+    clearCopyFeedback();
+    setConfirmPassphrase("");
+    setShowConfirmPassword(false);
+    setCapsLockActive(false);
+    setIsPassphraseFocused(false);
+  }, [clearCopyFeedback]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null) {
+        clearTimeout(copyTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (resetKey > 0) {
+      clearPassphraseAuxState();
+      setPassphrase("");
+      setShowPassword(false);
+    }
+  }, [resetKey, clearPassphraseAuxState]);
+
+  const passphraseStrength = useMemo(() => evaluatePassphraseStrength(passphrase), [passphrase]);
+
+  const setupValidation = useMemo(
+    () => validateSetupPassphrase(passphrase, confirmPassphrase),
+    [passphrase, confirmPassphrase],
+  );
+
+  const handlePassphraseKeyEvent = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setCapsLockActive(e.getModifierState("CapsLock"));
+    }
+  };
+
+  const handleGeneratePassphrase = () => {
+    const generated = generateStrongPassphrase();
+    clearCopyFeedback();
+    setPassphrase(generated);
+    setConfirmPassphrase(generated);
+    onUpdateSetup?.({
+      label: currentLabel,
+      authType: "passphrase",
+      passphrase: generated,
+    });
+  };
+
+  const handleCopyPassphrase = async () => {
     if (!passphrase) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(passphrase);
+      } else {
+        const textarea = document.createElement("textarea");
+        textarea.value = passphrase;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textarea);
+      }
+      clearCopyFeedback();
+      setCopied(true);
+      copyTimeoutRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimeoutRef.current = null;
+      }, 2000);
+    } catch {
+      // Clipboard write may be blocked by browser permissions
+    }
+  };
+
+  const handleSelectMethod = (method: AuthMethod) => {
+    clearPassphraseAuxState();
+    setSelectedMethod(method);
+    if (method === "passphrase") {
+      onUpdateSetup?.({ label: currentLabel, authType: "passphrase", passphrase });
+    } else {
+      onUpdateSetup?.({ label: currentLabel, authType: method });
+    }
+  };
+
+  const handlePassphraseSubmit = () => {
     if (mode === "encrypt_setup") {
+      if (!setupValidation.isValid) return;
       onUpdateSetup?.({ label: currentLabel, authType: selectedMethod, passphrase });
       onCredentialSubmit({
         custodianId,
@@ -470,6 +580,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
         label: currentLabel,
       });
     } else {
+      if (!passphrase) return;
       onCredentialSubmit({ custodianId, passphrase, authType: "passphrase" });
     }
   };
@@ -558,10 +669,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 <div className="grid grid-cols-4 rounded-xl bg-slate-950/80 p-1 border border-slate-800 gap-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedMethod("passphrase");
-                      onUpdateSetup?.({ label: currentLabel, authType: "passphrase", passphrase });
-                    }}
+                    onClick={() => handleSelectMethod("passphrase")}
                     className={cn(
                       "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
                       selectedMethod === "passphrase"
@@ -573,10 +681,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedMethod("keyfile");
-                      onUpdateSetup?.({ label: currentLabel, authType: "keyfile" });
-                    }}
+                    onClick={() => handleSelectMethod("keyfile")}
                     className={cn(
                       "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
                       selectedMethod === "keyfile"
@@ -588,10 +693,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedMethod("yubikey");
-                      onUpdateSetup?.({ label: currentLabel, authType: "yubikey" });
-                    }}
+                    onClick={() => handleSelectMethod("yubikey")}
                     className={cn(
                       "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
                       selectedMethod === "yubikey"
@@ -603,13 +705,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedMethod("pqc");
-                      onUpdateSetup?.({
-                        label: currentLabel,
-                        authType: "pqc",
-                      });
-                    }}
+                    onClick={() => handleSelectMethod("pqc")}
                     className={cn(
                       "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
                       selectedMethod === "pqc"
@@ -625,48 +721,252 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
               {/* 1. Passphrase Input */}
               {(selectedMethod === "passphrase" ||
                 (mode === "decrypt_unlock" && authType === "passphrase")) && (
-                <div className="space-y-2">
-                  <div className="relative">
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      placeholder={
-                        mode === "encrypt_setup"
-                          ? "Set custodian passphrase..."
-                          : "Enter custodian passphrase to unlock share..."
-                      }
-                      value={passphrase}
-                      onChange={(e) => {
-                        setPassphrase(e.target.value);
-                        if (mode === "encrypt_setup") {
-                          onUpdateSetup?.({
-                            label: currentLabel,
-                            authType: "passphrase",
-                            passphrase: e.target.value,
-                          });
-                        }
-                      }}
-                      onKeyDown={(e) => e.key === "Enter" && handlePassphraseSubmit()}
-                      className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+                <div className="space-y-2.5">
+                  {mode === "encrypt_setup" ? (
+                    <>
+                      {/* Action Row: Label + Generate / Copy */}
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`passphrase-input-${custodianId}`}
+                          className="text-xs font-medium text-slate-300"
+                        >
+                          Custodian Passphrase
+                        </label>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleGeneratePassphrase}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] text-slate-200 transition cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                          >
+                            <Sparkles className="h-3 w-3 text-cyan-400" />
+                            <span>Generate</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!passphrase}
+                            onClick={handleCopyPassphrase}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-[11px] text-slate-200 transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                          >
+                            {copied ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-400" />
+                                <span className="text-emerald-300">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3 text-slate-400" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
 
-                  <button
-                    type="button"
-                    disabled={!passphrase}
-                    onClick={handlePassphraseSubmit}
-                    className="w-full rounded-xl bg-cyan-600/90 hover:bg-cyan-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                  >
-                    {mode === "encrypt_setup"
-                      ? "Lock & Confirm Credential"
-                      : "Submit Custodian Share"}
-                  </button>
+                      {/* Primary Passphrase Input */}
+                      <div className="relative">
+                        <input
+                          id={`passphrase-input-${custodianId}`}
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Set custodian passphrase..."
+                          value={passphrase}
+                          onChange={(e) => {
+                            clearCopyFeedback();
+                            setPassphrase(e.target.value);
+                            onUpdateSetup?.({
+                              label: currentLabel,
+                              authType: "passphrase",
+                              passphrase: e.target.value,
+                            });
+                          }}
+                          onFocus={() => setIsPassphraseFocused(true)}
+                          onBlur={() => setIsPassphraseFocused(false)}
+                          onKeyDown={(e) => {
+                            handlePassphraseKeyEvent(e);
+                            if (e.key === "Enter") {
+                              handlePassphraseSubmit();
+                            }
+                          }}
+                          onKeyUp={handlePassphraseKeyEvent}
+                          className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
+                        />
+                        <button
+                          type="button"
+                          aria-label="Toggle passphrase visibility"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+
+                      {/* 4-Segment Strength Meter */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2.5">
+                          <div className="grid grid-cols-4 gap-1.5 flex-1">
+                            {[0, 1, 2, 3].map((segmentIndex) => {
+                              const isActive = segmentIndex < passphraseStrength.score;
+                              const activeColor =
+                                passphraseStrength.score === 1
+                                  ? "bg-rose-500"
+                                  : passphraseStrength.score === 2
+                                    ? "bg-amber-400"
+                                    : passphraseStrength.score === 3
+                                      ? "bg-cyan-400"
+                                      : "bg-emerald-500";
+                              return (
+                                <div
+                                  key={segmentIndex}
+                                  className={cn(
+                                    "h-1.5 rounded-full transition-colors",
+                                    isActive ? activeColor : "bg-slate-800",
+                                  )}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span
+                            className={cn(
+                              "text-[11px] font-mono font-medium shrink-0",
+                              passphraseStrength.score === 0 && "text-slate-500",
+                              passphraseStrength.score === 1 && "text-rose-400",
+                              passphraseStrength.score === 2 && "text-amber-400",
+                              passphraseStrength.score === 3 && "text-cyan-400",
+                              passphraseStrength.score === 4 && "text-emerald-400",
+                            )}
+                          >
+                            {passphraseStrength.score > 0
+                              ? `${passphraseStrength.label} · ${passphraseStrength.entropyBits} bits`
+                              : "Min 8 chars"}
+                          </span>
+                        </div>
+                        {passphrase.length > 0 && (
+                          <p className="text-[11px] text-slate-400 leading-snug">
+                            {passphraseStrength.tip}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Confirmation Passphrase Input */}
+                      <div className="relative">
+                        <input
+                          id={`passphrase-confirm-${custodianId}`}
+                          type={showConfirmPassword ? "text" : "password"}
+                          aria-label="Confirm custodian passphrase..."
+                          placeholder="Confirm custodian passphrase..."
+                          value={confirmPassphrase}
+                          onChange={(e) => setConfirmPassphrase(e.target.value)}
+                          onFocus={() => setIsPassphraseFocused(true)}
+                          onBlur={() => setIsPassphraseFocused(false)}
+                          onKeyDown={(e) => {
+                            handlePassphraseKeyEvent(e);
+                            if (e.key === "Enter") {
+                              handlePassphraseSubmit();
+                            }
+                          }}
+                          onKeyUp={handlePassphraseKeyEvent}
+                          className={cn(
+                            "w-full rounded-xl border bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus-visible:ring-2 focus-visible:outline-none font-mono transition-colors",
+                            setupValidation.reason === "mismatch"
+                              ? "border-rose-500/70 focus:border-rose-400 focus-visible:ring-rose-500/50"
+                              : setupValidation.reason === "ok"
+                                ? "border-emerald-500/40 focus:border-emerald-400 focus-visible:ring-emerald-500/50"
+                                : "border-slate-800 focus:border-cyan-500 focus-visible:ring-cyan-500",
+                          )}
+                        />
+                        <button
+                          type="button"
+                          aria-label="Toggle confirm passphrase visibility"
+                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                          className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                        >
+                          {showConfirmPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Inline Caps Lock Warning */}
+                      {capsLockActive && isPassphraseFocused && (
+                        <div
+                          role="alert"
+                          className="flex items-center gap-1.5 text-[11px] text-amber-400"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>Caps Lock is on</span>
+                        </div>
+                      )}
+
+                      {/* Inline Match / Validation Status */}
+                      {setupValidation.message && (
+                        <div
+                          className={cn(
+                            "flex items-center gap-1.5 text-xs",
+                            setupValidation.reason === "ok" && "text-emerald-400",
+                            setupValidation.reason === "mismatch" && "text-rose-400",
+                            setupValidation.reason === "too_short" && "text-amber-400",
+                            setupValidation.reason === "confirm_empty" && "text-slate-400",
+                          )}
+                        >
+                          {setupValidation.reason === "ok" && (
+                            <Check className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          {(setupValidation.reason === "mismatch" ||
+                            setupValidation.reason === "too_short") && (
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>{setupValidation.message}</span>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={!setupValidation.isValid}
+                        onClick={handlePassphraseSubmit}
+                        className="w-full rounded-xl bg-cyan-600/90 hover:bg-cyan-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                      >
+                        Lock & Confirm Credential
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Enter custodian passphrase to unlock share..."
+                          value={passphrase}
+                          onChange={(e) => setPassphrase(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && handlePassphraseSubmit()}
+                          className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 pr-10 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!passphrase}
+                        onClick={handlePassphraseSubmit}
+                        className="w-full rounded-xl bg-cyan-600/90 hover:bg-cyan-500 py-2.5 text-xs font-semibold text-white transition-colors disabled:opacity-40 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                      >
+                        Submit Custodian Share
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
 

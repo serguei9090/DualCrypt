@@ -6,6 +6,7 @@ export function useQuorumState(initialK = 2, initialN = 2) {
   const [thresholdK, setThresholdK] = useState(initialK);
   const [totalN, setTotalN] = useState(initialN);
   const [cipher, setCipher] = useState<string>("aes-256-gcm");
+  const [resetKey, setResetKey] = useState(0);
 
   const [custodians, setCustodians] = useState<CustodianState[]>(() => {
     return Array.from({ length: initialN }, (_, i) => ({
@@ -95,6 +96,7 @@ export function useQuorumState(initialK = 2, initialN = 2) {
   }, [verifiedCount, thresholdK]);
 
   const resetVerification = () => {
+    setResetKey((prev) => prev + 1);
     setCustodians((prev) =>
       prev.map((c) => ({
         ...c,
@@ -137,6 +139,7 @@ export function useQuorumState(initialK = 2, initialN = 2) {
     custodians,
     verifiedCount,
     isQuorumMet,
+    resetKey,
     setCipher,
     handleThresholdChange,
     handleUpdateSetup,

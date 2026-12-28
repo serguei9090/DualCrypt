@@ -16,6 +16,7 @@ export interface CustodianState {
 interface CustodianGridProps {
   custodians: CustodianState[];
   mode: "encrypt_setup" | "decrypt_unlock";
+  resetKey?: number;
   onCredentialSubmit: (data: {
     custodianId: number;
     passphrase?: string;
@@ -41,6 +42,7 @@ interface CustodianGridProps {
 export const CustodianGrid: React.FC<CustodianGridProps> = ({
   custodians,
   mode,
+  resetKey,
   onCredentialSubmit,
   onUpdateSetup,
   onAirGapClick,
@@ -55,6 +57,7 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
           authType={c.authType}
           isVerified={c.isVerified}
           mode={mode}
+          resetKey={resetKey}
           timelockNotBeforeUtc={c.timelockNotBeforeUtc}
           onCredentialSubmit={onCredentialSubmit}
           onUpdateSetup={(data) => onUpdateSetup?.(c.custodianId, data)}

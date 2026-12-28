@@ -643,6 +643,7 @@ export const App: React.FC = () => {
                       <CustodianGrid
                         custodians={quorum.custodians}
                         mode="encrypt_setup"
+                        resetKey={quorum.resetKey}
                         onCredentialSubmit={quorum.handleCredentialSubmit}
                         onUpdateSetup={quorum.handleUpdateSetup}
                       />
@@ -901,6 +902,7 @@ export const App: React.FC = () => {
                       <CustodianGrid
                         custodians={quorum.custodians}
                         mode="decrypt_unlock"
+                        resetKey={quorum.resetKey}
                         onCredentialSubmit={quorum.handleCredentialSubmit}
                         onAirGapClick={(id) => {
                           const c = containerMetadata?.custodians.find(
