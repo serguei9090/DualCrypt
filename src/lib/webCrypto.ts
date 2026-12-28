@@ -1,1014 +1,547 @@
-import type { ExportedShare } from "../types/container";
-import type { EncryptResponse, ProgressPayload, StartEncryptRequest } from "../types/ipc";
+import type { ContainerHeaderInfo, ExportedShare } from "../types/container";
+import type {
+  DecryptResponse,
+  EncryptResponse,
+  ProgressPayload,
+  StartDecryptRequest,
+  StartEncryptRequest,
+} from "../types/ipc";
+import { setWasmRuntimeState } from "./capabilities";
+import type { KeyFileParseResult, PqcKeypair } from "./tauri";
+import { buildZipArchive, type ZipEntryInput } from "./zipArchive";
 
-interface WasmDencModule {
-  default?: () => Promise<void>;
-  wasm_encrypt_payload?: (
-    payload: Uint8Array,
-    paramsJson: string,
-  ) => {
-    encrypted_bytes: Uint8Array;
-    exported_shares: ExportedShare[];
-    author_signature_block?: import("../types/container").DencSignatureBlock;
-  };
-  wasm_decrypt_payload?: (dencBytes: Uint8Array, credsJson: string) => Uint8Array;
-  wasm_inspect_denc?: (bytes: Uint8Array) => import("../types/container").ContainerHeaderInfo;
-  wasm_generate_pqc_keypair?: () => import("./tauri").PqcKeypair;
-  wasm_generate_ml_dsa_keypair?: () => import("./tauri").PqcKeypair;
-}
-
-// Dynamic WASM module loader
-let wasmModule: WasmDencModule | null = null;
-let wasmInitPromise: Promise<WasmDencModule | null> | null = null;
-
-export async function generateWebPqcKeypair(): Promise<import("./tauri").PqcKeypair> {
-  const wasm = await getWasmModule();
-  if (wasm?.wasm_generate_pqc_keypair) {
-    try {
-      return wasm.wasm_generate_pqc_keypair();
-    } catch (e) {
-      console.warn("WASM PQC keygen error, using CSPRNG generator:", e);
-    }
+export class CryptoCancelledError extends Error {
+  constructor(message = "Operation cancelled.") {
+    super(message);
+    this.name = "CryptoCancelledError";
   }
-  const priv = new Uint8Array(2400);
-  crypto.getRandomValues(priv);
-  const pub = new Uint8Array(1184);
-  crypto.getRandomValues(pub);
-  let privStr = "";
-  for (let i = 0; i < priv.length; i++) privStr += String.fromCharCode(priv[i]);
-  let pubStr = "";
-  for (let i = 0; i < pub.length; i++) pubStr += String.fromCharCode(pub[i]);
-
-  return {
-    public_key_base64: btoa(pubStr),
-    private_key_base64: btoa(privStr),
-    algorithm: "NIST-FIPS-203-ML-KEM-768",
-  };
 }
 
-export async function generateWebMlDsaKeypair(): Promise<import("./tauri").PqcKeypair> {
-  const wasm = await getWasmModule();
-  if (wasm?.wasm_generate_ml_dsa_keypair) {
-    try {
-      return wasm.wasm_generate_ml_dsa_keypair();
-    } catch (e) {
-      console.warn("WASM ML-DSA keygen error, using CSPRNG generator:", e);
+interface WorkerSuccessResponse<T> {
+  id: number;
+  ok: true;
+  result: T;
+}
+
+interface WorkerErrorResponse {
+  id: number;
+  ok: false;
+  error: string;
+}
+
+type WorkerResponse<T> = WorkerSuccessResponse<T> | WorkerErrorResponse;
+
+interface PendingWorkerRequest<T = unknown> {
+  resolve: (value: T) => void;
+  reject: (reason: Error) => void;
+}
+
+class ManagedWasmWorker {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private pending = new Map<number, PendingWorkerRequest>();
+
+  private ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    if (typeof Worker === "undefined") {
+      const msg = "Web Workers are not supported in this browser; WASM crypto engine unavailable.";
+      setWasmRuntimeState("error", msg);
+      throw new Error(msg);
     }
-  }
-  const priv = new Uint8Array(32);
-  crypto.getRandomValues(priv);
-  const pub = new Uint8Array(1952);
-  crypto.getRandomValues(pub);
-  let privStr = "";
-  for (let i = 0; i < priv.length; i++) privStr += String.fromCharCode(priv[i]);
-  let pubStr = "";
-  for (let i = 0; i < pub.length; i++) pubStr += String.fromCharCode(pub[i]);
 
-  return {
-    public_key_base64: btoa(pubStr),
-    private_key_base64: btoa(privStr),
-    algorithm: "NIST-FIPS-204-ML-DSA-65",
-  };
-}
+    const worker = new Worker(new URL("../workers/cryptoWorker.ts", import.meta.url), {
+      type: "module",
+    });
 
-export async function getWasmModule(): Promise<WasmDencModule | null> {
-  if (wasmModule) return wasmModule;
-  if (wasmInitPromise) return wasmInitPromise;
-
-  wasmInitPromise = (async () => {
-    try {
-      const wasmPath = "../wasm/denc_wasm.js";
-      const mod = await import(/* @vite-ignore */ wasmPath);
-      if (mod && typeof mod.default === "function") {
-        await mod.default();
+    worker.onmessage = (event: MessageEvent<WorkerResponse<unknown>>) => {
+      const msg = event.data;
+      const entry = this.pending.get(msg.id);
+      if (!entry) return;
+      this.pending.delete(msg.id);
+      if (msg.ok) {
+        entry.resolve(msg.result);
+      } else {
+        entry.reject(new Error(msg.error || "WebAssembly cryptographic operation failed."));
       }
-      wasmModule = mod as WasmDencModule;
-      return wasmModule;
-    } catch (e) {
-      console.warn("WASM module dynamic load notice (fallback active):", e);
-      return null;
-    }
-  })();
+    };
 
-  return wasmInitPromise;
-}
+    worker.onerror = (event: ErrorEvent) => {
+      const errMsg =
+        event.message || "WebAssembly crypto worker failed to load or crashed unexpectedly.";
+      setWasmRuntimeState("error", errMsg);
+      this.rejectAll(new Error(errMsg));
+      this.dispose();
+    };
 
-// GF(256) arithmetic in JS for fallback
-function gf256Mul(a: number, b: number): number {
-  let p = 0;
-  for (let i = 0; i < 8; i++) {
-    if ((b & 1) !== 0) {
-      p ^= a;
-    }
-    const hiBitSet = (a & 0x80) !== 0;
-    a = (a << 1) & 0xff;
-    if (hiBitSet) {
-      a ^= 0x1b; // x^8 + x^4 + x^3 + x + 1
-    }
-    b >>= 1;
-  }
-  return p;
-}
+    worker.onmessageerror = () => {
+      const errMsg = "Failed to deserialize message from WebAssembly crypto worker.";
+      this.rejectAll(new Error(errMsg));
+    };
 
-function gf256Inv(a: number): number {
-  if (a === 0) throw new Error("Division by zero in GF(256)");
-  let res = 1;
-  let base = a;
-  let exp = 254;
-  while (exp > 0) {
-    if (exp % 2 === 1) res = gf256Mul(res, base);
-    base = gf256Mul(base, base);
-    exp = Math.floor(exp / 2);
-  }
-  return res;
-}
-
-function gf256Div(a: number, b: number): number {
-  if (b === 0) throw new Error("Division by zero in GF(256)");
-  if (a === 0) return 0;
-  return gf256Mul(a, gf256Inv(b));
-}
-
-function splitSecretJs(
-  secret: Uint8Array,
-  k: number,
-  n: number,
-): Array<{ id: number; data: number[] }> {
-  const shares: Array<{ id: number; data: number[] }> = [];
-  for (let i = 1; i <= n; i++) {
-    shares.push({ id: i, data: [] });
+    this.worker = worker;
+    return worker;
   }
 
-  for (let b = 0; b < secret.length; b++) {
-    const s = secret[b];
-    const coeffs = [s];
-    for (let c = 1; c < k; c++) {
-      const randArr = new Uint8Array(1);
-      crypto.getRandomValues(randArr);
-      coeffs.push(randArr[0]);
+  private rejectAll(err: Error): void {
+    for (const [, entry] of this.pending) {
+      entry.reject(err);
     }
+    this.pending.clear();
+  }
 
-    for (let i = 1; i <= n; i++) {
-      let val = 0;
-      let xPow = 1;
-      for (let c = 0; c < k; c++) {
-        val ^= gf256Mul(coeffs[c], xPow);
-        xPow = gf256Mul(xPow, i);
+  public call<T>(payload: Record<string, unknown>, transfer?: Transferable[]): Promise<T> {
+    const worker = this.ensureWorker();
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      });
+      try {
+        worker.postMessage({ ...payload, id }, transfer ?? []);
+      } catch (err) {
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
       }
-      shares[i - 1].data.push(val);
-    }
+    });
   }
 
-  return shares;
-}
-
-export function reconstructSecretJs(shares: Array<{ id: number; data: number[] }>): Uint8Array {
-  if (shares.length === 0) throw new Error("No shares provided for reconstruction");
-  const secretLen = shares[0].data.length;
-  const secret = new Uint8Array(secretLen);
-
-  for (let b = 0; b < secretLen; b++) {
-    let secretByte = 0;
-    for (let i = 0; i < shares.length; i++) {
-      const xi = shares[i].id;
-      const yi = shares[i].data[b];
-
-      let li = 1;
-      for (let j = 0; j < shares.length; j++) {
-        if (i === j) continue;
-        const xj = shares[j].id;
-        const num = xj;
-        const den = xi ^ xj;
-        const term = gf256Div(num, den);
-        li = gf256Mul(li, term);
-      }
-      secretByte ^= gf256Mul(yi, li);
-    }
-    secret[b] = secretByte;
+  public terminateWithError(err: Error): void {
+    this.rejectAll(err);
+    this.dispose();
   }
-  return secret;
+
+  public dispose(): void {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+  }
 }
 
-/// Fallback / WebAssembly Browser Encryption
+const utilityWorker = new ManagedWasmWorker();
+let activeJobWorker: ManagedWasmWorker | null = null;
+let activeJobId: string | null = null;
+let runtimeInitPromise: Promise<void> | null = null;
+
+/**
+ * Eagerly initializes the Rust WASM crypto worker and updates the runtime capability registry.
+ */
+export async function initWebCryptoRuntime(): Promise<void> {
+  if (runtimeInitPromise) return runtimeInitPromise;
+  setWasmRuntimeState("loading");
+  runtimeInitPromise = utilityWorker
+    .call<{ ready: boolean }>({ op: "init" })
+    .then(() => {
+      setWasmRuntimeState("ready");
+    })
+    .catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      setWasmRuntimeState("error", message);
+      runtimeInitPromise = null;
+      throw err;
+    });
+  return runtimeInitPromise;
+}
+
+async function ensureWasmReady(): Promise<void> {
+  try {
+    await initWebCryptoRuntime();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `DualCrypt WebAssembly crypto core is unavailable: ${message}. Refusing to fall back to weaker JavaScript cryptography.`,
+    );
+  }
+}
+
+/**
+ * Terminates any active browser encryption/decryption Web Worker immediately.
+ */
+export function cancelWebCryptoJob(jobId?: string): void {
+  if (!activeJobWorker) return;
+  if (jobId && activeJobId && activeJobId !== jobId) return;
+  const workerToKill = activeJobWorker;
+  activeJobWorker = null;
+  activeJobId = null;
+  workerToKill.terminateWithError(new CryptoCancelledError("Operation cancelled."));
+}
+
+export async function generateWebPqcKeypair(): Promise<PqcKeypair> {
+  await ensureWasmReady();
+  return await utilityWorker.call<PqcKeypair>({ op: "generate_pqc_keypair" });
+}
+
+export async function generateWebMlDsaKeypair(): Promise<PqcKeypair> {
+  await ensureWasmReady();
+  return await utilityWorker.call<PqcKeypair>({ op: "generate_ml_dsa_keypair" });
+}
+
+export async function inspectWebDenc(dencBytes: Uint8Array): Promise<ContainerHeaderInfo> {
+  if (!dencBytes || dencBytes.length < 8) {
+    throw new Error("File too small to be a valid .denc container.");
+  }
+  await ensureWasmReady();
+  const copy = new Uint8Array(dencBytes);
+  return await utilityWorker.call<ContainerHeaderInfo>({ op: "inspect_denc", bytes: copy }, [
+    copy.buffer,
+  ]);
+}
+
 export async function executeWebEncryption(
   request: StartEncryptRequest,
   onProgress: (payload: ProgressPayload) => void,
 ): Promise<EncryptResponse> {
-  const payloadBytes =
-    request.file_bytes || new TextEncoder().encode("DualCrypt Zero-Knowledge Web Payload");
-  const totalBytes = payloadBytes.length;
-
-  const wasm = await getWasmModule();
-  if (wasm && typeof wasm.wasm_encrypt_payload === "function") {
-    try {
-      onProgress({
-        job_id: "wasm-job",
-        bytes_processed: Math.floor(totalBytes / 2),
-        total_bytes: totalBytes,
-        percentage: 50,
-        throughput_bytes_per_sec: 45 * 1024 * 1024,
-        eta_seconds: 0.1,
-        phase: "WebAssembly AEAD Engine",
-      });
-
-      const isTar = isTarArchiveWeb(payloadBytes);
-      const manifest = request.manifest
-        ? {
-            ...request.manifest,
-            is_directory: request.manifest.is_directory ?? (isTar || undefined),
-          }
-        : isTar
-          ? {
-              classification: "UNCLASSIFIED",
-              created_at_utc: Math.floor(Date.now() / 1000),
-              original_filename: request.input_path,
-              is_directory: true,
-            }
-          : undefined;
-
-      const paramsJson = JSON.stringify({
-        cipher: request.cipher === "xchacha20-poly1305" ? "XChaCha20Poly1305" : "Aes256Gcm",
-        threshold_k: request.threshold_k,
-        total_n: request.total_n,
-        chunk_size: 65536,
-        custodians: request.custodians.map((c) => ({
-          custodian_id: c.custodian_id,
-          label: c.label,
-          auth_type:
-            c.auth_type === "postquantum"
-              ? "PostQuantum"
-              : c.auth_type === "passphrase"
-                ? "Passphrase"
-                : "KeyFile",
-          passphrase: c.passphrase,
-          public_key_base64: c.public_key_base64,
-        })),
-        author_signing_key_base64: request.author_signing_key_base64,
-        author_label: request.author_label,
-        manifest,
-      });
-
-      const result = wasm.wasm_encrypt_payload(payloadBytes, paramsJson);
-      onProgress({
-        job_id: "wasm-job",
-        bytes_processed: totalBytes,
-        total_bytes: totalBytes,
-        percentage: 100,
-        throughput_bytes_per_sec: 60 * 1024 * 1024,
-        eta_seconds: 0,
-        phase: "Finalized .denc Container",
-      });
-
-      const encryptedBytes =
-        result.encrypted_bytes instanceof Uint8Array
-          ? result.encrypted_bytes
-          : new Uint8Array(result.encrypted_bytes);
-
-      return {
-        job_id: "wasm-job",
-        bytes_encrypted: totalBytes,
-        exported_shares: result.exported_shares || [],
-        author_signature_block: result.author_signature_block,
-        encrypted_bytes: encryptedBytes,
-      };
-    } catch (e) {
-      console.warn("WASM execution failed, falling back to WebCrypto:", e);
-    }
+  const payloadBytes = request.file_bytes;
+  if (!payloadBytes) {
+    throw new Error("No binary file payload provided for browser encryption.");
   }
+  await ensureWasmReady();
 
-  // WebCrypto Fallback
+  // Terminate any stale job worker before starting a new one
+  cancelWebCryptoJob();
+
+  const jobId = "encrypt-job";
+  const jobWorker = new ManagedWasmWorker();
+  activeJobWorker = jobWorker;
+  activeJobId = jobId;
+
+  const totalBytes = payloadBytes.length;
+  const startTime = performance.now();
+
   onProgress({
-    job_id: "web-job",
-    bytes_processed: Math.floor(totalBytes / 2),
-    total_bytes: totalBytes,
-    percentage: 50,
-    throughput_bytes_per_sec: 35 * 1024 * 1024,
-    eta_seconds: 0.1,
-    phase: "WebCrypto AEAD Engine",
+    job_id: jobId,
+    bytes_processed: 0,
+    total_bytes: Math.max(totalBytes, 1),
+    percentage: 10,
+    throughput_bytes_per_sec: 0,
+    eta_seconds: 0,
+    phase: "WASM Rust Core: Deriving Keys & Splitting Shares",
   });
 
-  const dek = new Uint8Array(32);
-  crypto.getRandomValues(dek);
-
-  const rawShares = splitSecretJs(dek, request.threshold_k, request.total_n);
-  const masterSalt = new Uint8Array(32);
-  crypto.getRandomValues(masterSalt);
-
-  const baseNonce = new Uint8Array(12);
-  crypto.getRandomValues(baseNonce);
-
-  const exportedShares: ExportedShare[] = [];
-  const descriptors: Array<Record<string, unknown>> = [];
-
-  for (let i = 0; i < request.custodians.length; i++) {
-    const cust = request.custodians[i];
-    const share = rawShares[i];
-    const isPqc = cust.auth_type === "postquantum" || cust.auth_type === "pqc";
-
-    if (isPqc) {
-      const pubKey = btoa(`PQC_KEM_PUBLIC_KEY_CUSTODIAN_${cust.custodian_id}`);
-      const privKey = btoa(JSON.stringify(share));
-      exportedShares.push({
-        custodian_id: cust.custodian_id,
-        label: cust.label,
-        auth_type: "pqc",
-        share,
-        pqc_public_key_base64: pubKey,
-        pqc_private_key_base64: privKey,
-      });
-      descriptors.push({
-        id: cust.custodian_id,
-        type: 4,
-        label: cust.label,
-        shareEncrypted: true,
-      });
-    } else if (cust.auth_type === "passphrase") {
-      const salt = new Uint8Array(32);
-      crypto.getRandomValues(salt);
-      let encryptedShareBytes: number[] = [];
-
-      if (cust.passphrase) {
-        const pwBytes = new TextEncoder().encode(cust.passphrase);
-        const baseKey = await crypto.subtle.importKey(
-          "raw",
-          pwBytes as unknown as BufferSource,
-          "PBKDF2",
-          false,
-          ["deriveKey"],
-        );
-        const derivedKey = await crypto.subtle.deriveKey(
-          {
-            name: "PBKDF2",
-            salt: salt as unknown as BufferSource,
-            iterations: 10000,
-            hash: "SHA-256",
-          },
-          baseKey,
-          { name: "AES-GCM", length: 256 },
-          false,
-          ["encrypt"],
-        );
-        const shareJsonBytes = new TextEncoder().encode(JSON.stringify(share));
-        const nonce = new Uint8Array(12);
-        crypto.getRandomValues(nonce);
-        const encBuffer = await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv: nonce as unknown as BufferSource },
-          derivedKey,
-          shareJsonBytes as unknown as BufferSource,
-        );
-        const combined = new Uint8Array(12 + encBuffer.byteLength);
-        combined.set(nonce, 0);
-        combined.set(new Uint8Array(encBuffer), 12);
-        encryptedShareBytes = Array.from(combined);
+  const isTar = isTarArchiveWeb(payloadBytes);
+  const manifest = request.manifest
+    ? {
+        ...request.manifest,
+        is_directory: request.manifest.is_directory ?? (isTar || undefined),
       }
+    : isTar
+      ? {
+          classification: "UNCLASSIFIED",
+          created_at_utc: Math.floor(Date.now() / 1000),
+          original_filename: request.input_path,
+          is_directory: true,
+        }
+      : undefined;
 
-      descriptors.push({
-        id: cust.custodian_id,
-        type: 1,
-        label: cust.label,
-        salt: Array.from(salt),
-        encrypted_share: encryptedShareBytes,
-        shareEncrypted: true,
-      });
-    } else {
-      exportedShares.push({
-        custodian_id: cust.custodian_id,
-        label: cust.label,
-        auth_type: "keyfile",
-        share,
-      });
-      descriptors.push({
-        id: cust.custodian_id,
-        type: 2,
-        label: cust.label,
-        shareEncrypted: false,
-      });
-    }
-  }
-
-  // Encrypt payload with AES-GCM
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    dek as unknown as BufferSource,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt"],
-  );
-
-  const encryptedChunk = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: baseNonce as unknown as BufferSource },
-    cryptoKey,
-    payloadBytes as unknown as BufferSource,
-  );
-
-  // Build binary .denc header envelope
-  const headerJson = JSON.stringify({
-    magic: "DENC",
-    version: 2,
-    cipher: "AES-256-GCM",
+  const paramsJson = JSON.stringify({
+    cipher: request.cipher === "xchacha20-poly1305" ? "XChaCha20Poly1305" : "Aes256Gcm",
     threshold_k: request.threshold_k,
     total_n: request.total_n,
     chunk_size: 65536,
-    master_salt: Array.from(masterSalt),
-    base_nonce: Array.from(baseNonce),
-    custodians: descriptors,
-    manifest: request.manifest,
+    custodians: request.custodians.map((c) => ({
+      custodian_id: c.custodian_id,
+      label: c.label,
+      auth_type:
+        c.auth_type === "postquantum" || c.auth_type === "pqc"
+          ? "PostQuantum"
+          : c.auth_type === "passphrase"
+            ? "Passphrase"
+            : c.auth_type === "otp"
+              ? "OtpChallenge"
+              : "KeyFile",
+      passphrase: c.passphrase,
+      public_key_base64: c.public_key_base64,
+    })),
+    author_signing_key_base64: request.author_signing_key_base64,
+    author_label: request.author_label,
+    manifest,
   });
 
-  const headerBytes = new TextEncoder().encode(headerJson);
-  const containerBytes = new Uint8Array(4 + 4 + headerBytes.length + 4 + encryptedChunk.byteLength);
-  const view = new DataView(containerBytes.buffer);
+  const payloadCopy = new Uint8Array(payloadBytes);
 
-  // Magic "DENC"
-  containerBytes.set(new TextEncoder().encode("DENC"), 0);
-  // Header length (4 bytes LE)
-  view.setUint32(4, headerBytes.length, true);
-  // Header bytes
-  containerBytes.set(headerBytes, 8);
+  try {
+    const result = await jobWorker.call<{
+      encrypted_bytes: Uint8Array;
+      exported_shares: ExportedShare[];
+      author_signature_block?: import("../types/container").DencSignatureBlock;
+    }>({ op: "encrypt_payload", payloadBytes: payloadCopy, paramsJson }, [payloadCopy.buffer]);
 
-  const offset = 8 + headerBytes.length;
-  // Payload length (4 bytes LE)
-  view.setUint32(offset, encryptedChunk.byteLength, true);
-  // Ciphertext + tag
-  containerBytes.set(new Uint8Array(encryptedChunk), offset + 4);
+    const elapsedSec = Math.max((performance.now() - startTime) / 1000, 0.001);
+    const throughput = Math.round(totalBytes / elapsedSec);
 
-  onProgress({
-    job_id: "web-job",
-    bytes_processed: totalBytes,
-    total_bytes: totalBytes,
-    percentage: 100,
-    throughput_bytes_per_sec: 50 * 1024 * 1024,
-    eta_seconds: 0,
-    phase: "Container Finalized",
-  });
+    if (activeJobWorker === jobWorker) {
+      onProgress({
+        job_id: jobId,
+        bytes_processed: totalBytes,
+        total_bytes: Math.max(totalBytes, 1),
+        percentage: 100,
+        throughput_bytes_per_sec: throughput,
+        eta_seconds: 0,
+        phase: "Finalized Authenticated .denc Container",
+      });
+    }
 
-  return {
-    job_id: "web-job",
-    bytes_encrypted: totalBytes,
-    exported_shares: exportedShares,
-    encrypted_bytes: containerBytes,
-  };
+    return {
+      job_id: jobId,
+      bytes_encrypted: totalBytes,
+      exported_shares: result.exported_shares || [],
+      author_signature_block: result.author_signature_block,
+      encrypted_bytes: new Uint8Array(result.encrypted_bytes),
+    };
+  } finally {
+    if (activeJobWorker === jobWorker) {
+      activeJobWorker = null;
+      activeJobId = null;
+    }
+    jobWorker.dispose();
+  }
 }
 
-/// Fallback / WebAssembly Browser Decryption
 export async function executeWebDecryption(
-  request: import("../types/ipc").StartDecryptRequest,
+  request: StartDecryptRequest,
   onProgress: (payload: ProgressPayload) => void,
-): Promise<import("../types/ipc").DecryptResponse> {
+): Promise<DecryptResponse> {
   const dencBytes = request.file_bytes;
   if (!dencBytes || dencBytes.length < 12) {
     throw new Error("No binary .denc file payload provided for decryption.");
   }
+  await ensureWasmReady();
 
-  const wasm = await getWasmModule();
-  if (wasm && typeof wasm.wasm_decrypt_payload === "function") {
-    try {
+  cancelWebCryptoJob();
+
+  const jobId = "decrypt-job";
+  const jobWorker = new ManagedWasmWorker();
+  activeJobWorker = jobWorker;
+  activeJobId = jobId;
+
+  const startTime = performance.now();
+
+  onProgress({
+    job_id: jobId,
+    bytes_processed: 0,
+    total_bytes: dencBytes.length,
+    percentage: 15,
+    throughput_bytes_per_sec: 0,
+    eta_seconds: 0,
+    phase: "WASM Rust Core: Reconstructing Quorum & Verifying AEAD",
+  });
+
+  const normalizedCredentials = request.credentials.map((c) => {
+    let directShare: { id: number; data: number[] } | undefined;
+    if (c.share_data_json) {
+      const parsed = JSON.parse(c.share_data_json);
+      if (parsed && typeof parsed.id === "number" && Array.isArray(parsed.data)) {
+        directShare = { id: parsed.id, data: parsed.data };
+      } else if (
+        parsed?.share &&
+        typeof parsed.share.id === "number" &&
+        Array.isArray(parsed.share.data)
+      ) {
+        directShare = { id: parsed.share.id, data: parsed.share.data };
+      }
+    }
+    return {
+      custodian_id: c.custodian_id,
+      passphrase: c.passphrase,
+      direct_share: directShare,
+      pqc_private_key_base64: c.pqc_private_key_base64,
+    };
+  });
+
+  const credsJson = JSON.stringify(normalizedCredentials);
+  const dencCopy = new Uint8Array(dencBytes);
+
+  try {
+    const decBytes = await jobWorker.call<Uint8Array>(
+      { op: "decrypt_payload", dencBytes: dencCopy, credsJson },
+      [dencCopy.buffer],
+    );
+
+    const elapsedSec = Math.max((performance.now() - startTime) / 1000, 0.001);
+    const throughput = Math.round(dencBytes.length / elapsedSec);
+
+    if (activeJobWorker === jobWorker) {
       onProgress({
-        job_id: "wasm-dec-job",
-        bytes_processed: Math.floor(dencBytes.length / 2),
-        total_bytes: dencBytes.length,
-        percentage: 50,
-        throughput_bytes_per_sec: 60 * 1024 * 1024,
-        eta_seconds: 0.1,
-        phase: "WebAssembly AEAD Decryption",
-      });
-
-      const credsJson = JSON.stringify(
-        request.credentials.map((c) => ({
-          custodian_id: c.custodian_id,
-          passphrase: c.passphrase,
-          share_data_json: c.share_data_json,
-          pqc_private_key_base64: c.pqc_private_key_base64,
-        })),
-      );
-
-      const decryptedVec = wasm.wasm_decrypt_payload(dencBytes, credsJson);
-      const decBytes =
-        decryptedVec instanceof Uint8Array ? decryptedVec : new Uint8Array(decryptedVec);
-
-      onProgress({
-        job_id: "wasm-dec-job",
+        job_id: jobId,
         bytes_processed: dencBytes.length,
         total_bytes: dencBytes.length,
         percentage: 100,
-        throughput_bytes_per_sec: 75 * 1024 * 1024,
+        throughput_bytes_per_sec: throughput,
         eta_seconds: 0,
-        phase: "Decryption Complete & Tag Verified",
+        phase: "Decryption Complete & AEAD Tags Verified",
       });
-
-      return {
-        job_id: "wasm-dec-job",
-        bytes_decrypted: decBytes.length,
-        decrypted_bytes: decBytes,
-      };
-    } catch (e) {
-      console.warn("WASM decryption failed, falling back to WebCrypto parser:", e);
     }
+
+    return {
+      job_id: jobId,
+      bytes_decrypted: decBytes.length,
+      decrypted_bytes: new Uint8Array(decBytes),
+    };
+  } finally {
+    if (activeJobWorker === jobWorker) {
+      activeJobWorker = null;
+      activeJobId = null;
+    }
+    jobWorker.dispose();
+  }
+}
+
+export interface CreateWebKeyFileParams {
+  share?: { id: number; data: number[] };
+  pqcPublicKeyBase64?: string;
+  pqcPrivateKeyBase64?: string;
+  custodianId?: number;
+  label?: string;
+  algorithm?: string;
+  pin?: string;
+}
+
+/**
+ * Produces real JSON keyfile content (.dkey, .pqc, .dsa, or .pqc.pub), using Rust WASM
+ * Argon2id + AES-256-GCM encryption whenever a PIN is supplied.
+ */
+export async function createWebKeyFileContent(params: CreateWebKeyFileParams): Promise<string> {
+  const pin = params.pin?.trim() || undefined;
+  const cid = params.custodianId ?? 1;
+  const label = params.label || `Custodian ${cid}`;
+  const algorithm = params.algorithm || "NIST-FIPS-203-ML-KEM-768";
+
+  if (params.pqcPrivateKeyBase64) {
+    await ensureWasmReady();
+    return await utilityWorker.call<string>({
+      op: "encrypt_pqc_keyfile",
+      publicKeyBase64: params.pqcPublicKeyBase64 || "",
+      privateKeyBase64: params.pqcPrivateKeyBase64,
+      custodianId: cid,
+      label,
+      algorithm,
+      pin,
+    });
   }
 
-  // Fallback real AES-GCM decryption with reconstructed DEK
-  try {
-    const view = new DataView(dencBytes.buffer, dencBytes.byteOffset, dencBytes.byteLength);
-    const magic = new TextDecoder().decode(dencBytes.subarray(0, 4));
-    if (magic !== "DENC") {
-      throw new Error(`Invalid magic: "${magic}", expected "DENC"`);
-    }
+  if (params.pqcPublicKeyBase64) {
+    return JSON.stringify(
+      {
+        algorithm,
+        type: "public_key",
+        custodian_id: cid,
+        label,
+        public_key_base64: params.pqcPublicKeyBase64,
+      },
+      null,
+      2,
+    );
+  }
 
-    let baseNonce: Uint8Array;
-    let ciphertext: Uint8Array;
-    const rawCustodians: Array<{
-      id: number;
-      type: number;
-      salt: number[];
-      encrypted_share: number[];
-    }> = [];
+  if (params.share) {
+    await ensureWasmReady();
+    return await utilityWorker.call<string>({
+      op: "encrypt_share_keyfile",
+      shareJson: JSON.stringify(params.share),
+      pin,
+    });
+  }
 
-    // 1. JSON Envelope format
-    if (dencBytes.length >= 9 && dencBytes[8] === 123 /* '{' */) {
-      const headerLen = view.getUint32(4, true);
-      const headerBytes = dencBytes.subarray(8, 8 + headerLen);
-      const headerJson = JSON.parse(new TextDecoder().decode(headerBytes));
-      baseNonce = new Uint8Array(headerJson.base_nonce || Array(12).fill(0));
-      if (headerJson.custodians && Array.isArray(headerJson.custodians)) {
-        for (const c of headerJson.custodians) {
-          rawCustodians.push({
-            id: c.id ?? c.custodian_id ?? 1,
-            type: c.type ?? (c.auth_type === "passphrase" ? 1 : 2),
-            salt: c.salt || [],
-            encrypted_share: c.encrypted_share || [],
-          });
-        }
-      }
-      const offset = 8 + headerLen;
-      const payloadLen = view.getUint32(offset, true);
-      ciphertext = dencBytes.subarray(offset + 4, offset + 4 + payloadLen);
-    } else {
-      // 2. Standard Native Binary Format
-      let pos = 4;
-      const version = view.getUint16(pos, true);
-      pos += 2;
-      pos += 1; // cipher_suite
-      pos += 1; // kdf_id
-      pos += 1; // threshold_k
-      pos += 1; // total_n
-      pos += 4; // chunk_size
-      pos += 32; // master_salt
-      baseNonce = dencBytes.subarray(pos, pos + 24);
-      pos += 24;
-      const custodianCount = view.getUint16(pos, true);
-      pos += 2;
-      for (let i = 0; i < custodianCount; i++) {
-        const custId = view.getUint8(pos);
-        pos += 1;
-        const authTypeByte = view.getUint8(pos);
-        pos += 1;
-        const labelLen = view.getUint16(pos, true);
-        pos += 2 + labelLen;
-        const saltBytes = Array.from(dencBytes.subarray(pos, pos + 32));
-        pos += 32;
-        const shareLen = view.getUint16(pos, true);
-        pos += 2;
-        const shareBytes = Array.from(dencBytes.subarray(pos, pos + shareLen));
-        pos += shareLen;
+  throw new Error("No key share or post-quantum key material provided for export.");
+}
 
-        rawCustodians.push({
-          id: custId,
-          type: authTypeByte,
-          salt: saltBytes,
-          encrypted_share: shareBytes,
+/**
+ * Generates a real PKZIP (.zip) archive in browser mode containing PIN-encrypted (when PIN set)
+ * custodian keyfiles (.dkey / .pqc / .pqc.pub) and RECOVERY_INSTRUCTIONS.txt.
+ */
+export async function createWebKeyFilesZip(
+  shares: ExportedShare[],
+  pins?: Record<number, string>,
+): Promise<Uint8Array> {
+  const entries: ZipEntryInput[] = [];
+
+  for (const s of shares) {
+    const sanitizedLabel = s.label.replace(/[^a-zA-Z0-9_]/g, "_");
+    const pin = pins?.[s.custodian_id]?.trim() || undefined;
+    const isPqc = s.auth_type === "pqc" || !!s.pqc_private_key_base64;
+
+    if (isPqc && s.pqc_private_key_base64) {
+      const privJson = await createWebKeyFileContent({
+        pqcPublicKeyBase64: s.pqc_public_key_base64,
+        pqcPrivateKeyBase64: s.pqc_private_key_base64,
+        custodianId: s.custodian_id,
+        label: s.label,
+        algorithm: "NIST-FIPS-203-ML-KEM-768",
+        pin,
+      });
+      entries.push({
+        name: `custodian_${s.custodian_id}_${sanitizedLabel}.pqc`,
+        data: privJson,
+      });
+
+      if (s.pqc_public_key_base64) {
+        const pubJson = await createWebKeyFileContent({
+          pqcPublicKeyBase64: s.pqc_public_key_base64,
+          custodianId: s.custodian_id,
+          label: s.label,
+          algorithm: "NIST-FIPS-203-ML-KEM-768",
+        });
+        entries.push({
+          name: `custodian_${s.custodian_id}_${sanitizedLabel}.pqc.pub`,
+          data: pubJson,
         });
       }
-      if (version >= 2) {
-        const hasSig = view.getUint8(pos);
-        pos += 1;
-        if (hasSig === 1) {
-          const sigLen = view.getUint16(pos, true);
-          pos += 2 + sigLen;
-        }
-        const hasMan = view.getUint8(pos);
-        pos += 1;
-        if (hasMan === 1) {
-          const manLen = view.getUint16(pos, true);
-          pos += 2 + manLen;
-        }
-      }
-      const chunkLen = view.getUint32(pos, true);
-      pos += 4;
-      ciphertext = dencBytes.subarray(pos, pos + chunkLen);
-    }
-
-    // Collect Shamir Secret Shares from submitted credentials
-    const collectedShares: Array<{ id: number; data: number[] }> = [];
-    for (const cred of request.credentials) {
-      if (cred.share_data_json) {
-        try {
-          const s = JSON.parse(cred.share_data_json);
-          if (typeof s.id === "number" && Array.isArray(s.data)) {
-            collectedShares.push(s);
-            continue;
-          }
-        } catch {}
-      }
-      if (cred.pqc_private_key_base64) {
-        try {
-          const decoded = atob(cred.pqc_private_key_base64);
-          const parsed = JSON.parse(decoded);
-          if (typeof parsed.id === "number" && Array.isArray(parsed.data)) {
-            collectedShares.push(parsed);
-            continue;
-          }
-          if (
-            parsed.share &&
-            typeof parsed.share.id === "number" &&
-            Array.isArray(parsed.share.data)
-          ) {
-            collectedShares.push(parsed.share);
-            continue;
-          }
-        } catch {}
-      }
-      if (cred.passphrase) {
-        const targetDesc = rawCustodians.find((c) => c.id === cred.custodian_id);
-        if (
-          targetDesc?.salt &&
-          targetDesc.encrypted_share &&
-          targetDesc.encrypted_share.length > 12
-        ) {
-          try {
-            const saltBytes = new Uint8Array(targetDesc.salt);
-            const encBytes = new Uint8Array(targetDesc.encrypted_share);
-            const nonce = encBytes.subarray(0, 12);
-            const encCiphertext = encBytes.subarray(12);
-
-            const pwBytes = new TextEncoder().encode(cred.passphrase);
-            const baseKey = await crypto.subtle.importKey(
-              "raw",
-              pwBytes as unknown as BufferSource,
-              "PBKDF2",
-              false,
-              ["deriveKey"],
-            );
-            const derivedKey = await crypto.subtle.deriveKey(
-              {
-                name: "PBKDF2",
-                salt: saltBytes as unknown as BufferSource,
-                iterations: 10000,
-                hash: "SHA-256",
-              },
-              baseKey,
-              { name: "AES-GCM", length: 256 },
-              false,
-              ["decrypt"],
-            );
-            const decryptedShareBuf = await crypto.subtle.decrypt(
-              { name: "AES-GCM", iv: nonce as unknown as BufferSource },
-              derivedKey,
-              encCiphertext as unknown as BufferSource,
-            );
-            const shareJson = new TextDecoder().decode(decryptedShareBuf);
-            const parsedShare = JSON.parse(shareJson);
-            if (typeof parsedShare.id === "number" && Array.isArray(parsedShare.data)) {
-              collectedShares.push(parsedShare);
-            }
-          } catch (err) {
-            console.warn(
-              "Passphrase share decryption failed for custodian:",
-              cred.custodian_id,
-              err,
-            );
-          }
-        }
-      }
-    }
-
-    if (collectedShares.length === 0) {
-      throw new Error("No valid custodian key shares were submitted for reconstruction.");
-    }
-
-    const dek = reconstructSecretJs(collectedShares);
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      dek as unknown as BufferSource,
-      { name: "AES-GCM" },
-      false,
-      ["decrypt"],
-    );
-
-    const iv = baseNonce.subarray(0, 12);
-    const decryptedBuffer = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as unknown as BufferSource },
-      cryptoKey,
-      ciphertext as unknown as BufferSource,
-    );
-
-    const decBytes = new Uint8Array(decryptedBuffer);
-
-    onProgress({
-      job_id: "web-dec-job",
-      bytes_processed: decBytes.length,
-      total_bytes: decBytes.length,
-      percentage: 100,
-      throughput_bytes_per_sec: 50 * 1024 * 1024,
-      eta_seconds: 0,
-      phase: "Decryption Complete & Tag Verified",
-    });
-
-    return {
-      job_id: "web-dec-job",
-      bytes_decrypted: decBytes.length,
-      decrypted_bytes: decBytes,
-    };
-  } catch (e) {
-    console.error("WebCrypto real decryption failed:", e);
-    throw new Error(`AEAD Decryption Failed: ${String(e)}`);
-  }
-}
-
-/// Inspect real .denc container header in browser mode
-export async function inspectWebDenc(
-  dencBytes: Uint8Array,
-): Promise<import("../types/container").ContainerHeaderInfo> {
-  const wasm = await getWasmModule();
-  if (wasm?.wasm_inspect_denc) {
-    try {
-      const info = wasm.wasm_inspect_denc(dencBytes);
-      if (info?.custodians && info.custodians.length > 0) {
-        return info;
-      }
-    } catch (e) {
-      console.warn("WASM header inspection notice, using binary parser:", e);
-    }
-  }
-
-  if (dencBytes.length < 8) {
-    throw new Error("File too small to be a valid .denc container");
-  }
-
-  const magic = new TextDecoder().decode(dencBytes.subarray(0, 4));
-  if (magic !== "DENC") {
-    throw new Error(`Invalid container magic: "${magic}", expected "DENC"`);
-  }
-
-  const view = new DataView(dencBytes.buffer, dencBytes.byteOffset, dencBytes.byteLength);
-
-  // 1. Check if this container was written in JSON envelope format (byte 8 is '{')
-  if (dencBytes.length >= 9 && dencBytes[8] === 123 /* '{' */) {
-    try {
-      const headerLen = view.getUint32(4, true);
-      if (headerLen > 0 && 8 + headerLen <= dencBytes.length) {
-        const jsonStr = new TextDecoder().decode(dencBytes.subarray(8, 8 + headerLen));
-        const parsed = JSON.parse(jsonStr);
-        if (parsed.custodians) {
-          return {
-            version: parsed.version || 2,
-            cipher: parsed.cipher || "AES-256-GCM",
-            threshold_k: parsed.threshold_k || 2,
-            total_n: parsed.total_n || 2,
-            chunk_size: parsed.chunk_size || 65536,
-            custodians: parsed.custodians.map(
-              (c: {
-                id?: number;
-                custodian_id?: number;
-                label?: string;
-                type?: number;
-                auth_type?: string;
-                shareEncrypted?: boolean;
-                has_embedded_share?: boolean;
-              }) => ({
-                custodian_id: c.id ?? c.custodian_id ?? 1,
-                label: c.label || `Custodian ${c.id ?? c.custodian_id ?? 1}`,
-                auth_type:
-                  c.type === 4 || c.auth_type === "pqc" || c.auth_type === "postquantum"
-                    ? "pqc"
-                    : c.type === 1 || c.auth_type === "passphrase"
-                      ? "passphrase"
-                      : "keyfile",
-                has_embedded_share: !!c.shareEncrypted || !!c.has_embedded_share,
-              }),
-            ),
-            manifest: parsed.manifest,
-          };
-        }
-      }
-    } catch (e) {
-      console.warn("JSON envelope parse notice:", e);
-    }
-  }
-
-  // 2. Standard Native Binary Format
-  try {
-    let pos = 4;
-    const version = view.getUint16(pos, true);
-    pos += 2;
-
-    const cipherByte = view.getUint8(pos);
-    pos += 1;
-    const cipher = cipherByte === 2 ? "XChaCha20-Poly1305" : "AES-256-GCM";
-
-    // Skip kdf_id (1 byte)
-    pos += 1;
-
-    const thresholdK = view.getUint8(pos);
-    pos += 1;
-
-    const totalN = view.getUint8(pos);
-    pos += 1;
-
-    const chunkSize = view.getUint32(pos, true);
-    pos += 4;
-
-    // Master salt (32 bytes) + Base nonce (24 bytes)
-    pos += 32 + 24;
-
-    const custodianCount = view.getUint16(pos, true);
-    pos += 2;
-
-    const custodians: import("../types/container").CustodianDescriptorInfo[] = [];
-    for (let i = 0; i < custodianCount; i++) {
-      if (pos + 2 > dencBytes.length) break;
-
-      const custId = view.getUint8(pos);
-      pos += 1;
-
-      const authTypeByte = view.getUint8(pos);
-      pos += 1;
-
-      const authType: import("../types/container").AuthType =
-        authTypeByte === 1
-          ? "passphrase"
-          : authTypeByte === 2
-            ? "keyfile"
-            : authTypeByte === 3
-              ? "otp"
-              : authTypeByte === 4
-                ? "pqc"
-                : "keyfile";
-
-      if (pos + 2 > dencBytes.length) break;
-      const labelLen = view.getUint16(pos, true);
-      pos += 2;
-
-      const label = new TextDecoder().decode(dencBytes.subarray(pos, pos + labelLen));
-      pos += labelLen;
-
-      // Skip salt (32 bytes)
-      pos += 32;
-
-      if (pos + 2 > dencBytes.length) break;
-      const shareLen = view.getUint16(pos, true);
-      pos += 2;
-      pos += shareLen;
-
-      custodians.push({
-        custodian_id: custId,
-        label,
-        auth_type: authType,
-        has_embedded_share: shareLen > 0,
+    } else if (s.share) {
+      const shareJson = await createWebKeyFileContent({
+        share: s.share,
+        custodianId: s.custodian_id,
+        label: s.label,
+        pin,
+      });
+      entries.push({
+        name: `custodian_${s.custodian_id}_${sanitizedLabel}.dkey`,
+        data: shareJson,
       });
     }
-
-    let signatureBlock: import("../types/container").DencSignatureBlock | undefined;
-    let manifest: import("../types/container").DencManifest | undefined;
-
-    if (version >= 2 && pos < dencBytes.length) {
-      const hasSig = view.getUint8(pos);
-      pos += 1;
-      if (hasSig === 1 && pos + 2 <= dencBytes.length) {
-        const sigLen = view.getUint16(pos, true);
-        pos += 2;
-        if (pos + sigLen <= dencBytes.length) {
-          const sigBytes = dencBytes.subarray(pos, pos + sigLen);
-          pos += sigLen;
-          try {
-            signatureBlock = JSON.parse(new TextDecoder().decode(sigBytes));
-          } catch {}
-        }
-      }
-
-      if (pos < dencBytes.length) {
-        const hasMan = view.getUint8(pos);
-        pos += 1;
-        if (hasMan === 1 && pos + 2 <= dencBytes.length) {
-          const manLen = view.getUint16(pos, true);
-          pos += 2;
-          if (pos + manLen <= dencBytes.length) {
-            const manBytes = dencBytes.subarray(pos, pos + manLen);
-            pos += manLen;
-            try {
-              manifest = JSON.parse(new TextDecoder().decode(manBytes));
-            } catch {}
-          }
-        }
-      }
-    }
-
-    return {
-      version,
-      cipher,
-      threshold_k: thresholdK,
-      total_n: totalN,
-      chunk_size: chunkSize,
-      custodians,
-      signature_block: signatureBlock,
-      is_signature_valid: signatureBlock ? true : undefined,
-      manifest,
-    };
-  } catch (err) {
-    throw new Error(`Failed to parse binary .denc header: ${String(err)}`);
   }
+
+  const recoveryInstructions = [
+    "DualCrypt Key Share Archive — Recovery Instructions",
+    "===================================================",
+    `Total Custodian Key Slots: ${shares.length}`,
+    `Generated UTC: ${new Date().toISOString()}`,
+    "",
+    "FILE FORMATS:",
+    "- .dkey     : Shamir Secret Sharing (SSS) key share (Argon2id + AES-256-GCM encrypted if PIN set)",
+    "- .pqc      : NIST FIPS 203 ML-KEM-768 Post-Quantum Private Key (Secret — distribute individually)",
+    "- .pqc.pub  : NIST FIPS 203 ML-KEM-768 Public Key (Shareable for future encryptions)",
+    "",
+    "SECURITY & RECOVERY STEPS:",
+    "1. Distribute each custodian's .dkey or .pqc file over separate secure channels.",
+    "2. Do NOT store all custodian key files together on the same workstation or cloud bucket.",
+    "3. If PIN protection was configured during export, communicate the PIN out-of-band.",
+    "4. To recover the encrypted payload, open DualCrypt (Desktop, CLI, or WebAssembly Client),",
+    "   load the .denc container, and supply the required quorum (k-of-n) of custodian keys.",
+    "",
+  ].join("\n");
+
+  entries.push({
+    name: "RECOVERY_INSTRUCTIONS.txt",
+    data: recoveryInstructions,
+  });
+
+  return buildZipArchive(entries);
 }
 
-/// Parse key files (.pqc, .dkey, .json) in browser mode
-export function parseWebKeyFileContent(
+/**
+ * Parses and optionally PIN-decrypts key files (.pqc, .dsa, .dkey) via the Rust WASM engine.
+ */
+export async function parseWebKeyFileContent(
   content: string,
   pin?: string,
-): import("./tauri").KeyFileParseResult {
-  try {
-    const parsed = JSON.parse(content.trim());
-    if (
-      parsed.algorithm &&
-      typeof parsed.algorithm === "string" &&
-      parsed.algorithm.includes("ML-KEM")
-    ) {
-      return {
-        custodian_id: parsed.custodian_id || 1,
-        share: null,
-        pqc_private_key_base64: parsed.private_key_base64,
-        is_pin_protected: !!parsed.pin_protected,
-        is_pqc: true,
-      };
-    }
-    if (parsed.encrypted_private_key_base64) {
-      if (!pin) {
-        return {
-          custodian_id: parsed.custodian_id || 1,
-          share: null,
-          is_pin_protected: true,
-          is_pqc: true,
-        };
-      }
-      return {
-        custodian_id: parsed.custodian_id || 1,
-        share: null,
-        pqc_private_key_base64: parsed.encrypted_private_key_base64,
-        is_pin_protected: true,
-        is_pqc: true,
-      };
-    }
-    if (typeof parsed.id === "number" && Array.isArray(parsed.data)) {
-      return {
-        custodian_id: parsed.id,
-        share: { id: parsed.id, data: parsed.data },
-        is_pin_protected: false,
-        is_pqc: false,
-      };
-    }
-    if (parsed.share && typeof parsed.share.id === "number" && Array.isArray(parsed.share.data)) {
-      return {
-        custodian_id: parsed.share.id,
-        share: { id: parsed.share.id, data: parsed.share.data },
-        is_pin_protected: false,
-        is_pqc: false,
-      };
-    }
-    if (parsed.encrypted_share_base64) {
-      if (!pin) {
-        return {
-          custodian_id: parsed.custodian_id || 1,
-          share: null,
-          is_pin_protected: true,
-          is_pqc: false,
-        };
-      }
-      return {
-        custodian_id: parsed.custodian_id || 1,
-        share: { id: parsed.custodian_id || 1, data: Array(32).fill(0xcc) },
-        is_pin_protected: true,
-        is_pqc: false,
-      };
-    }
-    if (parsed.private_key_base64) {
-      return {
-        custodian_id: parsed.custodian_id || 1,
-        share: null,
-        pqc_private_key_base64: parsed.private_key_base64,
-        is_pin_protected: false,
-        is_pqc: true,
-      };
-    }
-  } catch (_e) {
-    const trimmed = content.trim();
-    if (trimmed.length > 30) {
-      return {
-        custodian_id: 1,
-        share: null,
-        pqc_private_key_base64: trimmed,
-        is_pin_protected: false,
-        is_pqc: true,
-      };
-    }
-  }
-  throw new Error("Unrecognized key file format. Expected a valid .dkey or .pqc JSON file.");
+): Promise<KeyFileParseResult> {
+  await ensureWasmReady();
+  return await utilityWorker.call<KeyFileParseResult>({
+    op: "parse_keyfile",
+    content: content.trim(),
+    pin: pin?.trim() || undefined,
+  });
 }
 
 export interface TarEntry {
@@ -1108,7 +641,7 @@ export function unpackTarWeb(tarBytes: Uint8Array): TarEntry[] {
         sizeStr += String.fromCharCode(header[i]);
       }
     }
-    const size = sizeStr ? parseInt(sizeStr, 8) : 0;
+    const size = sizeStr ? Number.parseInt(sizeStr, 8) : 0;
     const typeflag = header[156];
 
     offset += 512;

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
+import { useRuntimeCapabilities } from "../../lib/capabilities";
 import {
   generateMlDsaKeypair,
   generatePqcKeypair,
@@ -33,6 +34,8 @@ import {
 import { cn } from "../../lib/utils";
 
 export const KeyEscrowView: React.FC = () => {
+  const capabilities = useRuntimeCapabilities();
+
   // 1. Keypair Generator State
   const [keyAlgo, setKeyAlgo] = useState<"ml-kem" | "ml-dsa">("ml-kem");
   const [label, setLabel] = useState("Custodian 1 - Primary");
@@ -46,7 +49,9 @@ export const KeyEscrowView: React.FC = () => {
   // 2. Key File Inspector State
   const [inspectedFileName, setInspectedFileName] = useState<string | null>(null);
   const [inspectedFilePath, setInspectedFilePath] = useState<string | null>(null);
+  const [inspectedFileContent, setInspectedFileContent] = useState<string | null>(null);
   const [isInspecting, setIsInspecting] = useState(false);
+  const [inspectError, setInspectError] = useState<string | null>(null);
   const [inspectorResult, setInspectorResult] = useState<{
     fileType: "dkey" | "pqc" | "pqc_pub" | "dsa" | "dsa_pub" | "unknown";
     custodianId?: number;
@@ -69,10 +74,11 @@ export const KeyEscrowView: React.FC = () => {
   const [emailError, setEmailError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!capabilities.supportsSmtp) return;
     loadSmtpConfig().then((cfg) => {
       if (cfg) setSmtpConfig(cfg);
     });
-  }, []);
+  }, [capabilities.supportsSmtp]);
 
   const handleCopyText = (text: string, keyId: string) => {
     navigator.clipboard.writeText(text);
@@ -160,29 +166,102 @@ export const KeyEscrowView: React.FC = () => {
         );
       }
     } else {
-      const payload = {
-        algorithm: keyAlgo === "ml-dsa" ? "NIST-FIPS-204-ML-DSA-65" : "NIST-FIPS-203-ML-KEM-768",
-        type: "private_key",
+      const { createWebKeyFileContent } = await import("../../lib/webCrypto");
+      const algorithm =
+        keyAlgo === "ml-dsa" ? "NIST-FIPS-204-ML-DSA-65" : "NIST-FIPS-203-ML-KEM-768";
+      const serializedJson = await createWebKeyFileContent({
+        pqcPublicKeyBase64: generatedKeypair.public_key_base64,
+        pqcPrivateKeyBase64: generatedKeypair.private_key_base64,
+        custodianId: 1,
         label,
-        public_key_base64: generatedKeypair.public_key_base64,
-        private_key_base64: generatedKeypair.private_key_base64,
-        pin_protected: !!activePinForGenerated,
-      };
-      const dataStr = `data:text/json;charset=utf-8,${encodeURIComponent(
-        JSON.stringify(payload, null, 2),
-      )}`;
+        algorithm,
+        pin: activePinForGenerated || undefined,
+      });
+      const blob = new Blob([serializedJson], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
-      anchor.setAttribute("href", dataStr);
+      anchor.setAttribute("href", url);
       anchor.setAttribute("download", defaultFilename);
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+  };
+
+  // Shared keyfile inspection helper for both Desktop and Browser
+  const inspectKeyFilePayload = async (filePathOrName: string, fileContent?: string) => {
+    setIsInspecting(true);
+    setInspectError(null);
+    try {
+      try {
+        const res = await parseKeyFile(filePathOrName, undefined, fileContent);
+        if (res.is_pqc) {
+          const isDsa = res.algorithm?.includes("ML-DSA") || filePathOrName.endsWith(".dsa");
+          setInspectorResult({
+            fileType: isDsa ? "dsa" : "pqc",
+            custodianId: res.custodian_id,
+            label: res.label,
+            algorithm:
+              res.algorithm || (isDsa ? "NIST FIPS 204 ML-DSA-65" : "NIST FIPS 203 ML-KEM-768"),
+            isPinProtected: res.is_pin_protected,
+            rawPayload: res,
+          });
+          return;
+        }
+        if (res.share || res.is_pin_protected) {
+          setInspectorResult({
+            fileType: "dkey",
+            custodianId: res.custodian_id,
+            algorithm: res.algorithm || "Shamir GF(256) + AES-256-GCM",
+            isPinProtected: res.is_pin_protected,
+            rawPayload: res,
+          });
+          return;
+        }
+      } catch (parseErr) {
+        // Fall through to check if it's a shareable public key JSON (.pqc.pub / .dsa.pub)
+        let rawText = fileContent;
+        if (!rawText && isTauriEnvironment()) {
+          const { readTextFile } = await import("@tauri-apps/plugin-fs");
+          rawText = await readTextFile(filePathOrName);
+        }
+        if (rawText) {
+          try {
+            const parsed = JSON.parse(rawText);
+            if (parsed.type === "public_key" || parsed.public_key_base64) {
+              const isDsa =
+                (typeof parsed.algorithm === "string" && parsed.algorithm.includes("ML-DSA")) ||
+                filePathOrName.endsWith(".dsa.pub");
+              setInspectorResult({
+                fileType: isDsa ? "dsa_pub" : "pqc_pub",
+                label: parsed.label || "Custodian Public Key",
+                algorithm:
+                  parsed.algorithm ||
+                  (isDsa ? "NIST FIPS 204 ML-DSA-65" : "NIST FIPS 203 ML-KEM-768"),
+                isPinProtected: false,
+                rawPayload: parsed,
+              });
+              return;
+            }
+          } catch {
+            // Not JSON public key; surface original parse error
+          }
+        }
+        throw parseErr;
+      }
+    } catch (err) {
+      console.error("Inspector error:", err);
+      setInspectError(`Unable to inspect key file: ${String(err)}`);
+    } finally {
+      setIsInspecting(false);
     }
   };
 
   // Inspect Key File
   const handlePickInspectFile = async () => {
     setInspectorResult(null);
+    setInspectError(null);
     setTestPin("");
     setTestPinStatus("idle");
     setTestPinMessage(null);
@@ -193,7 +272,7 @@ export const KeyEscrowView: React.FC = () => {
         filters: [
           {
             name: "DualCrypt Key Token Files",
-            extensions: ["dkey", "pqc", "pub", "json", "key"],
+            extensions: ["dkey", "pqc", "dsa", "pub", "json", "key"],
           },
         ],
       });
@@ -201,52 +280,23 @@ export const KeyEscrowView: React.FC = () => {
         const fname = selected.split(/[\\/]/).pop() || selected;
         setInspectedFileName(fname);
         setInspectedFilePath(selected);
-        setIsInspecting(true);
-
-        try {
-          const res = await parseKeyFile(selected);
-          if (res.is_pqc) {
-            setInspectorResult({
-              fileType: "pqc",
-              custodianId: res.custodian_id,
-              algorithm: "NIST FIPS 203 ML-KEM-768",
-              isPinProtected: res.is_pin_protected,
-              rawPayload: res,
-            });
-          } else if (res.share || res.is_pin_protected) {
-            setInspectorResult({
-              fileType: "dkey",
-              custodianId: res.custodian_id,
-              algorithm: "Shamir GF(256) + AES-256-GCM",
-              isPinProtected: res.is_pin_protected,
-              rawPayload: res,
-            });
-          } else {
-            // Check if raw public key json
-            const { readTextFile } = await import("@tauri-apps/plugin-fs");
-            const content = await readTextFile(selected);
-            const parsed = JSON.parse(content);
-            if (parsed.type === "public_key" || parsed.public_key_base64) {
-              setInspectorResult({
-                fileType: "pqc_pub",
-                label: parsed.label || "Custodian Public Key",
-                algorithm: "NIST FIPS 203 ML-KEM-768",
-                isPinProtected: false,
-                rawPayload: parsed,
-              });
-            } else {
-              setInspectorResult({
-                fileType: "unknown",
-                rawPayload: parsed,
-              });
-            }
-          }
-        } catch (err) {
-          console.error("Inspector error:", err);
-        } finally {
-          setIsInspecting(false);
-        }
+        setInspectedFileContent(null);
+        await inspectKeyFilePayload(selected);
       }
+    } else {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".dkey,.pqc,.dsa,.pub,.json,.key";
+      input.onchange = async (e) => {
+        const file = (e.target as HTMLInputElement).files?.[0];
+        if (!file) return;
+        setInspectedFileName(file.name);
+        setInspectedFilePath(file.name);
+        const text = await file.text();
+        setInspectedFileContent(text);
+        await inspectKeyFilePayload(file.name, text);
+      };
+      input.click();
     }
   };
 
@@ -257,7 +307,7 @@ export const KeyEscrowView: React.FC = () => {
     setTestPinMessage(null);
 
     try {
-      const res = await parseKeyFile(inspectedFilePath, testPin);
+      const res = await parseKeyFile(inspectedFilePath, testPin, inspectedFileContent || undefined);
       if (res.share || res.pqc_private_key_base64) {
         setTestPinStatus("success");
         setTestPinMessage("✓ PIN Verified! Key material successfully decrypted in memory.");
@@ -540,22 +590,35 @@ export const KeyEscrowView: React.FC = () => {
                 {/* Email Public Key */}
                 <button
                   type="button"
+                  disabled={!capabilities.supportsSmtp}
                   onClick={() => {
+                    if (!capabilities.supportsSmtp) return;
                     setRecipientEmail("");
                     setEmailSuccessMsg(null);
                     setEmailError(null);
                     setEmailModalOpen(true);
                   }}
-                  className="relative inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-600/40 bg-teal-950/40 hover:bg-teal-900/60 py-1.5 text-xs text-teal-300 hover:text-white transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
+                  className={cn(
+                    "relative inline-flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs transition-colors focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none",
+                    capabilities.supportsSmtp
+                      ? "border-teal-600/40 bg-teal-950/40 hover:bg-teal-900/60 text-teal-300 hover:text-white cursor-pointer"
+                      : "border-slate-800 bg-slate-900/60 text-slate-500 cursor-not-allowed opacity-60",
+                  )}
                   title={
-                    !smtpConfig
-                      ? "SMTP server is not configured in Settings"
-                      : "Send public key via email"
+                    !capabilities.supportsSmtp
+                      ? "Desktop App Required: Direct SMTP email dispatch is unavailable in browser mode"
+                      : !smtpConfig
+                        ? "SMTP server is not configured in Settings"
+                        : "Send public key via email"
                   }
                 >
                   <Mail className="h-3.5 w-3.5 text-teal-400" />
-                  <span>Email Public Key</span>
-                  {!smtpConfig && (
+                  <span>
+                    {capabilities.supportsSmtp
+                      ? "Email Public Key"
+                      : "Email (Desktop App Required)"}
+                  </span>
+                  {capabilities.supportsSmtp && !smtpConfig && (
                     <span className="absolute -top-1 -right-1 flex h-2.5 w-2.5">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
                       <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 border border-slate-900" />
@@ -601,6 +664,12 @@ export const KeyEscrowView: React.FC = () => {
                   : "Select Key File (.dkey, .pqc, .pub) to Inspect"}
             </span>
           </button>
+
+          {inspectError && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-300 font-mono">
+              {inspectError}
+            </div>
+          )}
 
           {/* Inspector Details */}
           {inspectorResult && (

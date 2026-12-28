@@ -31,6 +31,7 @@ import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
+import { useRuntimeCapabilities } from "./lib/capabilities";
 import { logAuditEvent } from "./lib/historyStore";
 import {
   checkPathCollision,
@@ -122,6 +123,20 @@ export const App: React.FC = () => {
     suggestedPath: "",
     isDirectory: false,
   });
+
+  // Runtime Capabilities
+  const capabilities = useRuntimeCapabilities();
+
+  // Eagerly initialize Rust WASM Web Worker in browser mode
+  useEffect(() => {
+    if (!capabilities.isDesktop) {
+      import("./lib/webCrypto").then(({ initWebCryptoRuntime }) => {
+        initWebCryptoRuntime().catch(() => {
+          // Error state is recorded in runtime capabilities registry
+        });
+      });
+    }
+  }, [capabilities.isDesktop]);
 
   // Quorum State
   const quorum = useQuorumState(2, 2);
@@ -502,6 +517,38 @@ export const App: React.FC = () => {
       />
 
       <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
+        {/* Browser WebAssembly Runtime Notice Strip */}
+        {!capabilities.isDesktop &&
+          (capabilities.wasmStatus === "error" ? (
+            <div className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5 text-xs text-rose-200">
+                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                <span>
+                  <span className="font-semibold text-rose-300">
+                    WebAssembly Crypto Core Failed to Initialize:
+                  </span>{" "}
+                  {capabilities.wasmError ||
+                    "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
+              <p className="text-[11px] text-slate-300 truncate">
+                <span className="font-semibold text-cyan-300">Browser WebAssembly Mode:</span> Local
+                Argon2id, XChaCha20, and post-quantum crypto active. OS memory locking, SMTP relay,
+                and local server require the Desktop App.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab("settings")}
+                className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer"
+              >
+                Learn more
+              </button>
+            </div>
+          ))}
+
         {/* Error Alert */}
         {job.error && (
           <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">

@@ -12,6 +12,9 @@ export default defineConfig({
     host: true,
   },
   envPrefix: ["VITE_", "TAURI_"],
+  worker: {
+    format: "es",
+  },
   build: {
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
     minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,

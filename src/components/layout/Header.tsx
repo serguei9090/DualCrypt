@@ -1,5 +1,6 @@
-import { Cpu, Lock, Settings, Shield } from "lucide-react";
+import { AlertTriangle, Cpu, Lock, Settings, Shield, ShieldAlert } from "lucide-react";
 import type React from "react";
+import { useRuntimeCapabilities } from "../../lib/capabilities";
 import { cn } from "../../lib/utils";
 import type { ActiveTab } from "./TabNav";
 
@@ -9,6 +10,8 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
+  const capabilities = useRuntimeCapabilities();
+
   return (
     <header className="border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md px-6 py-4">
       <div className="flex items-center justify-between">
@@ -31,16 +34,52 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-1.5 font-mono text-xs text-slate-400">
-            <Cpu className="h-3.5 w-3.5 text-cyan-400" />
-            <span>Rust GF(256) Core</span>
-          </div>
+        <div className="flex items-center gap-2.5">
+          {capabilities.isDesktop ? (
+            <>
+              <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-1.5 font-mono text-xs text-slate-400">
+                <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Rust GF(256) Core</span>
+              </div>
 
-          <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-1.5 font-mono text-xs text-emerald-400">
-            <Lock className="h-3.5 w-3.5" />
-            <span>Memory Locked</span>
-          </div>
+              <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-1.5 font-mono text-xs text-emerald-400">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Memory Locked</span>
+              </div>
+            </>
+          ) : (
+            <>
+              {capabilities.wasmStatus === "error" ? (
+                <div
+                  className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 font-mono text-xs text-rose-300"
+                  title={
+                    capabilities.wasmError || "WebAssembly cryptographic engine failed to load"
+                  }
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                  <span>WASM Core Unavailable</span>
+                </div>
+              ) : (
+                <div
+                  className="hidden sm:flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-3 py-1.5 font-mono text-xs text-cyan-300"
+                  title="Local Rust WebAssembly engine (Argon2id, XChaCha20-Poly1305, ML-KEM-768, ML-DSA-65)"
+                >
+                  <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>
+                    {capabilities.wasmLoaded ? "WASM Rust Core" : "WASM Rust Core (Loading...)"}
+                  </span>
+                </div>
+              )}
+
+              <div
+                className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-1.5 font-mono text-xs text-amber-300/90"
+                title="Browser Sandbox (No OS Lock): OS memory locking, SMTP relay, and local server require the Desktop App"
+              >
+                <ShieldAlert className="h-3.5 w-3.5 text-amber-400/90" />
+                <span>Browser Sandbox</span>
+              </div>
+            </>
+          )}
 
           {onTabChange && (
             <button

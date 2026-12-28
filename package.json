@@ -4,8 +4,10 @@
   "version": "0.5.5",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/ensure-wasm.mjs",
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build:wasm": "node scripts/ensure-wasm.mjs --force",
+    "build": "node scripts/ensure-wasm.mjs && tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

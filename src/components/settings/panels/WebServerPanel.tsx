@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
+import { useRuntimeCapabilities } from "../../../lib/capabilities";
 import {
   getLocalWebServerStatus,
   isTauriEnvironment,
@@ -19,6 +20,8 @@ import {
 } from "../../../lib/tauri";
 
 export const WebServerPanel: React.FC = () => {
+  const { supportsLocalServer } = useRuntimeCapabilities();
+
   const [networkMode, setNetworkMode] = useState<"localhost" | "public">("localhost");
   const [port, setPort] = useState<number>(8080);
   const [customHost, setCustomHost] = useState<string>("127.0.0.1");
@@ -33,6 +36,7 @@ export const WebServerPanel: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const refreshStatus = useCallback(async () => {
+    if (!supportsLocalServer) return;
     try {
       const s = await getLocalWebServerStatus();
       setStatus(s);
@@ -42,13 +46,14 @@ export const WebServerPanel: React.FC = () => {
     } catch (err) {
       console.error("Failed to query web server status:", err);
     }
-  }, []);
+  }, [supportsLocalServer]);
 
   useEffect(() => {
     refreshStatus();
   }, [refreshStatus]);
 
   const handleStartServer = async () => {
+    if (!supportsLocalServer) return;
     setIsLoading(true);
     setErrorMsg(null);
     try {
@@ -63,6 +68,7 @@ export const WebServerPanel: React.FC = () => {
   };
 
   const handleStopServer = async () => {
+    if (!supportsLocalServer) return;
     setIsLoading(true);
     setErrorMsg(null);
     try {
@@ -89,9 +95,11 @@ export const WebServerPanel: React.FC = () => {
     }
   };
 
+  const controlsDisabled = !supportsLocalServer || status.is_running;
+
   return (
     <div className="space-y-6">
-      <div className="border-b border-slate-800 pb-4 flex items-center justify-between">
+      <div className="border-b border-slate-800 pb-4 flex items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
             <Globe className="h-5 w-5 text-cyan-400" />
@@ -102,15 +110,41 @@ export const WebServerPanel: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={refreshStatus}
-          className="p-2 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
-          title="Refresh server status"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-        </button>
+        {supportsLocalServer ? (
+          <button
+            type="button"
+            onClick={refreshStatus}
+            className="p-2 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:text-white cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            title="Refresh server status"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <span className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-950/40 px-2.5 py-1 text-[10px] font-mono font-semibold text-amber-300">
+            <Lock className="h-3 w-3" />
+            Desktop App Required
+          </span>
+        )}
       </div>
+
+      {!supportsLocalServer && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 p-4 flex items-start gap-3">
+          <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="text-xs font-bold text-amber-200">
+              Desktop App Required for Embedded HTTP Server
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Browser sandboxes cannot bind local network ports. Launch the DualCrypt Desktop App or
+              run{" "}
+              <code className="font-mono text-cyan-300">
+                denc serve --host 127.0.0.1 --port 8080
+              </code>{" "}
+              from the standalone CLI to host a local LAN decryptor.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Live Status Banner */}
       <div
@@ -133,25 +167,35 @@ export const WebServerPanel: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <h4 className="text-sm font-bold text-slate-100">
-                {status.is_running ? "Local Web Server Online" : "Web Server Offline"}
+                {!supportsLocalServer
+                  ? "Embedded Server Unavailable in Browser"
+                  : status.is_running
+                    ? "Local Web Server Online"
+                    : "Web Server Offline"}
               </h4>
               <span
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold border ${
                   status.is_running
                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                    : "bg-slate-800 text-slate-400 border border-slate-700"
+                    : !supportsLocalServer
+                      ? "bg-amber-950/40 text-amber-300 border-amber-500/30"
+                      : "bg-slate-800 text-slate-400 border border-slate-700"
                 }`}
               >
-                {status.is_running ? "ACTIVE" : "STOPPED"}
+                {!supportsLocalServer ? "DESKTOP ONLY" : status.is_running ? "ACTIVE" : "STOPPED"}
               </span>
             </div>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
-              {status.is_running ? status.url : "Ready to launch on local port"}
+              {!supportsLocalServer
+                ? "Requires DualCrypt Desktop App or CLI"
+                : status.is_running
+                  ? status.url
+                  : "Ready to launch on local port"}
             </p>
           </div>
         </div>
 
-        {status.is_running && (
+        {supportsLocalServer && status.is_running && (
           <button
             type="button"
             onClick={handleOpenBrowser}
@@ -176,8 +220,8 @@ export const WebServerPanel: React.FC = () => {
               setNetworkMode("localhost");
               setCustomHost("127.0.0.1");
             }}
-            disabled={status.is_running}
-            className={`p-4 rounded-xl border text-left transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+            disabled={controlsDisabled}
+            className={`p-4 rounded-xl border text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
               networkMode === "localhost"
                 ? "bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
                 : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
@@ -200,8 +244,8 @@ export const WebServerPanel: React.FC = () => {
               setNetworkMode("public");
               setCustomHost("0.0.0.0");
             }}
-            disabled={status.is_running}
-            className={`p-4 rounded-xl border text-left transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:outline-none ${
+            disabled={controlsDisabled}
+            className={`p-4 rounded-xl border text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:outline-none ${
               networkMode === "public"
                 ? "bg-slate-800/90 border-amber-500 text-slate-100 shadow-md shadow-amber-500/10"
                 : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
@@ -228,10 +272,10 @@ export const WebServerPanel: React.FC = () => {
             <input
               id="server-host-input"
               type="text"
-              disabled={status.is_running}
+              disabled={controlsDisabled}
               value={networkMode === "public" ? "0.0.0.0" : customHost}
               onChange={(e) => setCustomHost(e.target.value)}
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono disabled:opacity-50"
+              className="w-full rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono disabled:opacity-50 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -242,15 +286,15 @@ export const WebServerPanel: React.FC = () => {
             <input
               id="server-port-input"
               type="number"
-              disabled={status.is_running}
+              disabled={controlsDisabled}
               value={port}
               onChange={(e) => setPort(Number.parseInt(e.target.value, 10) || 8080)}
-              className="w-full rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono disabled:opacity-50"
+              className="w-full rounded-xl border border-slate-700/80 bg-slate-900 px-3.5 py-2 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none font-mono disabled:opacity-50 disabled:cursor-not-allowed"
             />
           </div>
         </div>
 
-        {networkMode === "public" && (
+        {networkMode === "public" && supportsLocalServer && (
           <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-500/30 text-xs text-amber-300 flex items-start gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
             <div>
@@ -274,18 +318,24 @@ export const WebServerPanel: React.FC = () => {
             <button
               type="button"
               onClick={handleStartServer}
-              disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition-all disabled:opacity-50 cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
+              disabled={!supportsLocalServer || isLoading}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
             >
               <Play className="h-4 w-4" />
-              <span>{isLoading ? "Starting..." : "Start Local Web Server"}</span>
+              <span>
+                {!supportsLocalServer
+                  ? "Desktop App Required"
+                  : isLoading
+                    ? "Starting..."
+                    : "Start Local Web Server"}
+              </span>
             </button>
           ) : (
             <button
               type="button"
               onClick={handleStopServer}
-              disabled={isLoading}
-              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-rose-600/20 transition-all disabled:opacity-50 cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
+              disabled={!supportsLocalServer || isLoading}
+              className="inline-flex items-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-500 px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-rose-600/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
             >
               <Square className="h-4 w-4" />
               <span>{isLoading ? "Stopping..." : "Stop Web Server"}</span>

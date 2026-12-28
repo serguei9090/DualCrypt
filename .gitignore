@@ -8,6 +8,7 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+src/wasm/
 
 # Tauri
 src-tauri/target/
