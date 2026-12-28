@@ -1,4 +1,5 @@
 import type React from "react";
+import type { StagedPinKeyFile } from "../../lib/keyfileRouting";
 import { type AuthMethod, CustodianCard } from "./CustodianCard";
 
 export interface CustodianState {
@@ -11,6 +12,7 @@ export interface CustodianState {
   publicKeyBase64?: string;
   pqcPrivateKeyBase64?: string;
   timelockNotBeforeUtc?: number;
+  stagedPinKeyFile?: StagedPinKeyFile;
 }
 
 interface CustodianGridProps {
@@ -25,6 +27,7 @@ interface CustodianGridProps {
     publicKeyBase64?: string;
     authType: AuthMethod;
     label?: string;
+    parsedCustodianId?: number;
   }) => void;
   onUpdateSetup?: (
     custodianId: number,
@@ -36,6 +39,7 @@ interface CustodianGridProps {
       timelockNotBeforeUtc?: number;
     },
   ) => void;
+  onClearStagedPinKeyFile?: (custodianId: number) => void;
   onEditCustodian?: (custodianId: number) => void;
   onAirGapClick?: (custodianId: number) => void;
 }
@@ -46,6 +50,7 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
   resetKey,
   onCredentialSubmit,
   onUpdateSetup,
+  onClearStagedPinKeyFile,
   onEditCustodian,
   onAirGapClick,
 }) => {
@@ -63,6 +68,10 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
           initialPassphrase={c.passphrase}
           initialPublicKeyBase64={c.publicKeyBase64}
           timelockNotBeforeUtc={c.timelockNotBeforeUtc}
+          stagedPinKeyFile={c.stagedPinKeyFile}
+          onClearStagedPinKeyFile={
+            onClearStagedPinKeyFile ? () => onClearStagedPinKeyFile(c.custodianId) : undefined
+          }
           onCredentialSubmit={onCredentialSubmit}
           onUpdateSetup={(data) => onUpdateSetup?.(c.custodianId, data)}
           onEdit={

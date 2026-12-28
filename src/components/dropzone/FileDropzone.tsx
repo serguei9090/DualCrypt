@@ -2,11 +2,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { File, FolderOpen, Loader2, UploadCloud } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
+import { isKeyfilePath } from "../../lib/keyfileRouting";
 import { isTauriEnvironment } from "../../lib/tauri";
 import { cn, formatBytes } from "../../lib/utils";
 
 interface FileDropzoneProps {
   onFileSelected: (path: string, name: string, size?: number, rawFile?: File) => void;
+  onKeyfilesDropped?: (paths: string[]) => void;
+  onWebKeyfilesDropped?: (files: File[]) => void;
   selectedFileName?: string | null;
   selectedFileSize?: number | null;
   acceptDencOnly?: boolean;
@@ -66,6 +69,8 @@ async function scanEntryRecursive(
 
 export const FileDropzone: React.FC<FileDropzoneProps> = ({
   onFileSelected,
+  onKeyfilesDropped,
+  onWebKeyfilesDropped,
   selectedFileName,
   selectedFileSize,
   acceptDencOnly = false,
@@ -81,14 +86,32 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
     import("@tauri-apps/api/webview")
       .then(({ getCurrentWebview }) => {
         return getCurrentWebview().onDragDropEvent((event) => {
-          if (event.payload.type === "over" || event.payload.type === "enter") {
-            setIsDragging(true);
+          if (event.payload.type === "enter") {
+            const incomingPaths = event.payload.paths ?? [];
+            const isKeyfileDrag =
+              acceptDencOnly && incomingPaths.length > 0 && incomingPaths.some(isKeyfilePath);
+            if (!isKeyfileDrag) {
+              setIsDragging(true);
+            }
+          } else if (event.payload.type === "over") {
+            if (!acceptDencOnly || !selectedFileName) {
+              setIsDragging(true);
+            }
           } else if (event.payload.type === "leave") {
             setIsDragging(false);
           } else if (event.payload.type === "drop") {
             setIsDragging(false);
             if (event.payload.paths && event.payload.paths.length > 0) {
-              const droppedPath = event.payload.paths[0];
+              const droppedPaths = event.payload.paths;
+              if (acceptDencOnly) {
+                const hasKeyfiles = droppedPaths.some(isKeyfilePath);
+                const hasDenc = droppedPaths.some((p) => p.toLowerCase().endsWith(".denc"));
+                if (hasKeyfiles || (selectedFileName && !hasDenc && onKeyfilesDropped)) {
+                  onKeyfilesDropped?.(droppedPaths);
+                  return;
+                }
+              }
+              const droppedPath = droppedPaths[0];
               const name = droppedPath.split(/[\\/]/).pop() || droppedPath;
               onFileSelected(droppedPath, name);
             }
@@ -103,7 +126,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
     return () => {
       if (unlisten) unlisten();
     };
-  }, [onFileSelected]);
+  }, [acceptDencOnly, onFileSelected, onKeyfilesDropped, selectedFileName]);
 
   const handlePickFile = async () => {
     if (isTauriEnvironment()) {
@@ -196,8 +219,30 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
     e.preventDefault();
     setIsDragging(false);
 
-    // 1. Check for Tauri dropped path first
+    // 1. Check for keyfile drops while a .denc container is loaded
     const files = e.dataTransfer.files;
+    if (acceptDencOnly && selectedFileName && files && files.length > 0) {
+      const fileList = Array.from(files);
+      const hasKeyfiles = fileList.some((f) => isKeyfilePath(f.name));
+      const hasDenc = fileList.some((f) => f.name.toLowerCase().endsWith(".denc"));
+      if (hasKeyfiles && !hasDenc) {
+        if (isTauriEnvironment() && onKeyfilesDropped) {
+          const paths = fileList
+            .map((f) => (f as FileWithPath).path)
+            .filter((p): p is string => typeof p === "string" && p.length > 0);
+          if (paths.length > 0) {
+            onKeyfilesDropped(paths);
+            return;
+          }
+        }
+        if (onWebKeyfilesDropped) {
+          onWebKeyfilesDropped(fileList);
+          return;
+        }
+      }
+    }
+
+    // 2. Check for Tauri dropped path first
     if (files && files.length > 0) {
       const firstFile = files[0] as FileWithPath;
       const filePath = firstFile.path;
