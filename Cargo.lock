@@ -1070,14 +1070,18 @@ dependencies = [
 name = "denc-wasm"
 version = "0.5.5"
 dependencies = [
+ "aes-gcm",
  "denc-core",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
+ "js-sys",
+ "rand_core 0.6.4",
  "serde",
  "serde-wasm-bindgen",
  "serde_bytes",
  "serde_json",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]
