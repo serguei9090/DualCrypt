@@ -6,8 +6,6 @@ import type {
   ProgressPayload,
   StartDecryptRequest,
   StartEncryptRequest,
-  VerifyCustodianRequest,
-  VerifyCustodianResponse,
 } from "../types/ipc";
 
 export const isTauriEnvironment = (): boolean => {
@@ -70,22 +68,6 @@ export async function executeDecryption(
   return await invoke<DecryptResponse>("start_decryption", {
     request,
     onProgress: channel,
-  });
-}
-
-export async function verifyCustodianCredential(
-  request: VerifyCustodianRequest,
-): Promise<VerifyCustodianResponse> {
-  if (!isTauriEnvironment()) {
-    const { verifyWebCustodianCredential } = await import("./webCrypto");
-    return await verifyWebCustodianCredential(request);
-  }
-
-  return await invoke<VerifyCustodianResponse>("verify_custodian_credential", {
-    request: {
-      input_path: request.input_path,
-      credential: request.credential,
-    },
   });
 }
 

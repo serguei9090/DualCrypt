@@ -11,7 +11,11 @@ export interface PassphraseStrengthResult {
 }
 
 export type PassphraseValidationReason =
-  "empty" | "too_short" | "confirm_empty" | "mismatch" | "ok";
+  | "empty"
+  | "too_short"
+  | "confirm_empty"
+  | "mismatch"
+  | "ok";
 
 export interface PassphraseValidationResult {
   isValid: boolean;

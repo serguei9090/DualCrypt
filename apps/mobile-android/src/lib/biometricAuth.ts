@@ -12,7 +12,10 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
  */
 
 export type BiometricAvailabilityStatus =
-  "available" | "none_enrolled" | "unavailable" | "unsupported_runtime";
+  | "available"
+  | "none_enrolled"
+  | "unavailable"
+  | "unsupported_runtime";
 
 export interface BiometricAvailability {
   available: boolean;

@@ -1,6 +1,6 @@
 use crate::state::AppState;
 use denc_core::sss::SecretShare;
-use denc_core::{decrypt_file, verify_custodian_credential as core_verify_custodian, CustodianCredential};
+use denc_core::{decrypt_file, CustodianCredential};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -134,46 +134,6 @@ pub async fn start_decryption(
         job_id,
         bytes_decrypted,
     })
-}
-
-#[derive(Debug, Deserialize)]
-pub struct VerifyCustodianRequest {
-    pub input_path: String,
-    pub credential: DecryptCredentialPayload,
-}
-
-#[derive(Debug, Serialize)]
-pub struct VerifyCustodianResponse {
-    pub verified: bool,
-}
-
-#[tauri::command]
-pub async fn verify_custodian_credential(
-    request: VerifyCustodianRequest,
-) -> Result<VerifyCustodianResponse, String> {
-    let direct_share = if let Some(json_str) = request.credential.share_data_json {
-        let share: SecretShare = serde_json::from_str(&json_str)
-            .map_err(|e| format!("Invalid key share file format: {e}"))?;
-        Some(share)
-    } else {
-        None
-    };
-
-    let credential = CustodianCredential {
-        custodian_id: request.credential.custodian_id,
-        passphrase: request.credential.passphrase,
-        direct_share,
-        pqc_private_key_base64: request.credential.pqc_private_key_base64,
-    };
-
-    let input_path = request.input_path;
-
-    tokio::task::spawn_blocking(move || core_verify_custodian(&input_path, &credential))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-
-    Ok(VerifyCustodianResponse { verified: true })
 }
 
 #[tauri::command]

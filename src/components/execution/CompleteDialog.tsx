@@ -816,14 +816,28 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
               {!smtpConfig && (
                 <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 flex items-start gap-2.5">
                   <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-semibold text-rose-300">
-                      SMTP Email Server Not Configured
+                  <div className="space-y-2">
+                    <div>
+                      <div className="font-semibold text-rose-300">
+                        SMTP Email Server Not Configured
+                      </div>
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        The outbound SMTP email server has not been configured yet. Configure your
+                        email server credentials in Settings and return here without losing keys.
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-300 mt-0.5">
-                      The outbound SMTP email server has not been configured yet. Please configure
-                      your email server credentials in the Settings tab before sending keys.
-                    </p>
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmailModalShare(null);
+                          onOpenSettings();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Open Settings
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -903,120 +917,9 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
                   <span>{isSendingEmail ? "Sending..." : "Send Email"}</span>
                 </button>
               </div>
-            ) : (
-              <form onSubmit={handleSendEmail} className="space-y-3.5">
-                {!smtpConfig && (
-                  <div className="p-3.5 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs text-rose-200 flex items-start gap-2.5">
-                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-                    <div className="space-y-2">
-                      <div>
-                        <div className="font-semibold text-rose-300">
-                          SMTP Email Server Not Configured
-                        </div>
-                        <p className="text-[11px] text-slate-300 mt-0.5">
-                          The outbound SMTP email server has not been configured yet. Configure your
-                          email server credentials in Settings and return here without losing keys.
-                        </p>
-                      </div>
-                      {onOpenSettings && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEmailModalShare(null);
-                            onOpenSettings();
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-500/50 bg-amber-950/40 text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 text-xs font-semibold transition-colors cursor-pointer"
-                        >
-                          Open Settings
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="custodian-email-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Custodian Email Address
-                  </label>
-                  <input
-                    id="custodian-email-input"
-                    type="email"
-                    required
-                    value={recipientEmail}
-                    onChange={(e) => setRecipientEmail(e.target.value)}
-                    placeholder="custodian@company.com"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none font-mono"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="admin-note-input"
-                    className="text-xs font-semibold text-slate-300"
-                  >
-                    Admin Instructions / Custom Note (Optional)
-                  </label>
-                  <textarea
-                    id="admin-note-input"
-                    rows={2}
-                    value={customNote}
-                    onChange={(e) => setCustomNote(e.target.value)}
-                    placeholder="e.g. Please save this key file to your secure encrypted USB drive."
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-teal-500 focus-visible:ring-1 focus-visible:ring-teal-500 focus-visible:outline-none"
-                  />
-                </div>
-
-                <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-400 space-y-1 font-mono">
-                  <div>
-                    Attachment:{" "}
-                    <span className="text-teal-400">
-                      custodian_{emailModalShare.custodian_id}.
-                      {emailModalShare.auth_type === "pqc" || emailModalShare.pqc_private_key_base64
-                        ? "pqc"
-                        : "dkey"}
-                    </span>
-                  </div>
-                  <div>
-                    PIN Security:{" "}
-                    <span
-                      className={
-                        sharePins[emailModalShare.custodian_id]
-                          ? "text-emerald-400"
-                          : "text-amber-400"
-                      }
-                    >
-                      {sharePins[emailModalShare.custodian_id]
-                        ? `Active (PIN: ${sharePins[emailModalShare.custodian_id]})`
-                        : "Unencrypted"}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEmailModalShare(null)}
-                    className="flex-1 rounded-xl border border-slate-700 bg-slate-800 py-2.5 text-xs font-bold text-slate-300 hover:bg-slate-700 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSendingEmail || !smtpConfig}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 py-2.5 text-xs font-bold text-white transition-all disabled:opacity-40 cursor-pointer"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{isSendingEmail ? "Sending..." : "Send Email"}</span>
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
+            </form>
+          ))}
+      </AccessibleDialog>
 
       {/* Start New Job Footer with Unsaved Key Backup Guard */}
       <div className="pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
