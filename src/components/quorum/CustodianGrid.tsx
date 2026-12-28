@@ -1,4 +1,5 @@
 import type React from "react";
+import { cn } from "../../lib/utils";
 import { type AuthMethod, CustodianCard } from "./CustodianCard";
 
 export interface CustodianState {
@@ -16,6 +17,7 @@ export interface CustodianState {
 interface CustodianGridProps {
   custodians: CustodianState[];
   mode: "encrypt_setup" | "decrypt_unlock";
+  columns?: 2 | 3;
   resetKey?: number;
   onCredentialSubmit: (data: {
     custodianId: number;
@@ -38,19 +40,22 @@ interface CustodianGridProps {
   ) => void;
   onEditCustodian?: (custodianId: number) => void;
   onAirGapClick?: (custodianId: number) => void;
+  onOpenSettings?: (section?: "hardware" | "smtp") => void;
 }
 
 export const CustodianGrid: React.FC<CustodianGridProps> = ({
   custodians,
   mode,
+  columns = 3,
   resetKey,
   onCredentialSubmit,
   onUpdateSetup,
   onEditCustodian,
   onAirGapClick,
+  onOpenSettings,
 }) => {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+    <div className={cn("grid grid-cols-1 md:grid-cols-2 gap-4", columns === 3 && "lg:grid-cols-3")}>
       {custodians.map((c) => (
         <CustodianCard
           key={c.custodianId}
@@ -71,6 +76,7 @@ export const CustodianGrid: React.FC<CustodianGridProps> = ({
               : undefined
           }
           onAirGapClick={onAirGapClick}
+          onOpenSettings={onOpenSettings}
         />
       ))}
     </div>

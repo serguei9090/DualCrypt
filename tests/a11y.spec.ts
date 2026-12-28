@@ -110,9 +110,10 @@ async function auditDesktop(browser: Awaited<ReturnType<typeof chromium.launch>>
     await page.locator('button[aria-label="Hide passphrase"]').first().waitFor({ state: "visible" });
     await page.locator('button[aria-label="Hide passphrase"]').first().click();
 
-    // Expand Governance Manifest & Author Digital Signature sections
+    // Expand Advanced Options disclosure, then Governance Manifest & Author Digital Signature sections
+    await page.getByRole("button", { name: /Advanced Options \(Optional\)/i }).click();
     await page.getByLabel("Embed Governance & Compliance Manifest (Optional)").check();
-    await page.getByLabel("Digitally Sign Container (NIST FIPS 204 ML-DSA-65)").check();
+    await page.getByLabel("Sign Container with Author Key").check();
     await page.waitForTimeout(200);
 
     await runAxeAudit(page, "Desktop - Encrypt (payload loaded + custodian setup + signing)");

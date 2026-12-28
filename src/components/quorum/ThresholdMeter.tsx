@@ -28,11 +28,11 @@ export const ThresholdMeter: React.FC<ThresholdMeterProps> = ({
       aria-label={isEncryptSetup ? "Custodian Setup Progress" : "Cryptographic Quorum Status"}
       className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 p-5 backdrop-blur-md"
     >
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex items-center gap-3 min-w-0">
           <div
             className={cn(
-              "flex h-11 w-11 items-center justify-center rounded-xl border transition-all duration-500",
+              "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-all duration-500",
               isComplete
                 ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.3)]"
                 : "border-cyan-500/40 bg-cyan-500/10 text-cyan-400",
@@ -44,8 +44,8 @@ export const ThresholdMeter: React.FC<ThresholdMeterProps> = ({
               <Lock className="h-6 w-6" />
             )}
           </div>
-          <div>
-            <div className="flex items-center gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-slate-100">
                 {isEncryptSetup
                   ? "Custodian Setup Progress"
@@ -55,7 +55,7 @@ export const ThresholdMeter: React.FC<ThresholdMeterProps> = ({
               </h3>
               <span
                 className={cn(
-                  "font-mono text-xs px-2 py-0.5 rounded-full border font-semibold",
+                  "font-mono text-xs px-2 py-0.5 rounded-full border font-semibold whitespace-nowrap",
                   isComplete
                     ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                     : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
@@ -66,14 +66,16 @@ export const ThresholdMeter: React.FC<ThresholdMeterProps> = ({
                   : `${providedCount} / ${requiredK} Verified`}
               </span>
             </div>
-            <p className="text-xs font-mono text-slate-400">
-              Shamir Secret Sharing over GF(256), polynomial degree t = {requiredK - 1}
+            <p className="text-xs text-slate-400 mt-0.5">
+              Requires {requiredK} of {totalN} custodian keys to unlock
             </p>
           </div>
         </div>
 
-        <div className="text-right">
-          <span className="font-mono text-xs text-slate-500">Total Custodians: {totalN}</span>
+        <div className="text-right shrink-0">
+          <span className="font-mono text-xs text-slate-500 whitespace-nowrap">
+            Total Custodians: {totalN}
+          </span>
         </div>
       </div>
 

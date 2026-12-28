@@ -9,6 +9,8 @@ interface TabNavProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
   unsavedEncryptSharesCount?: number;
+  hasActiveEncryptSession?: boolean;
+  hasActiveDecryptSession?: boolean;
   disabled?: boolean;
 }
 
@@ -16,6 +18,8 @@ export const TabNav: React.FC<TabNavProps> = ({
   activeTab,
   onTabChange,
   unsavedEncryptSharesCount = 0,
+  hasActiveEncryptSession = false,
+  hasActiveDecryptSession = false,
   disabled = false,
 }) => {
   const showHistoryTab = isAuditHistoryEnabled();
@@ -39,6 +43,13 @@ export const TabNav: React.FC<TabNavProps> = ({
       >
         <Lock className="h-4 w-4" />
         <span>Encrypt & Split</span>
+        {hasActiveEncryptSession && unsavedEncryptSharesCount === 0 && (
+          <span
+            data-testid="encrypt-session-dot"
+            className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.9)]"
+            title="Encrypt session active"
+          />
+        )}
         {unsavedEncryptSharesCount > 0 && (
           <span
             data-testid="unsaved-shares-badge"
@@ -66,6 +77,13 @@ export const TabNav: React.FC<TabNavProps> = ({
       >
         <Unlock className="h-4 w-4" />
         <span>Quorum Unlock & Decrypt</span>
+        {hasActiveDecryptSession && (
+          <span
+            data-testid="decrypt-session-dot"
+            className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
+            title="Decrypt session active"
+          />
+        )}
       </button>
 
       <button

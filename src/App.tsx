@@ -2,6 +2,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   Building2,
+  ChevronDown,
   FileText,
   Lock,
   RefreshCw,
@@ -28,7 +29,11 @@ import { type ActiveTab, TabNav } from "./components/layout/TabNav";
 import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
-import { SettingsTab } from "./components/settings/SettingsTab";
+import {
+  type PausedSessionInfo,
+  type SettingsSection,
+  SettingsTab,
+} from "./components/settings/SettingsTab";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
@@ -64,6 +69,9 @@ interface CompletionData {
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("encrypt");
+  const [lastWorkflowTab, setLastWorkflowTab] = useState<"encrypt" | "decrypt">("encrypt");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("smtp");
+  const [advancedOptionsOpen, setAdvancedOptionsOpen] = useState(false);
 
   // Encrypt Tab Workflow State
   const [encryptFilePath, setEncryptFilePath] = useState<string | null>(null);
@@ -520,7 +528,16 @@ export const App: React.FC = () => {
 
   const handleTabChange = (tab: ActiveTab) => {
     if (job.isRunning) return;
+    if (tab === "encrypt" || tab === "decrypt") {
+      setLastWorkflowTab(tab);
+    }
     setActiveTab(tab);
+  };
+
+  const handleOpenSettings = (section: SettingsSection = "smtp") => {
+    if (job.isRunning) return;
+    setSettingsSection(section);
+    setActiveTab("settings");
   };
 
   const handleMarkEncryptShareExported = (custodianId: number, statusLabel: string) => {
@@ -544,6 +561,9 @@ export const App: React.FC = () => {
   };
 
   const handleResetEncrypt = () => {
+    if (encryptCompletionData?.containerBytes) {
+      encryptCompletionData.containerBytes.fill(0);
+    }
     setEncryptFilePath(null);
     setEncryptFileName(null);
     setEncryptFileSize(null);
@@ -552,7 +572,12 @@ export const App: React.FC = () => {
     setEncryptSavedStatus({});
     setEncryptZipSavedPath(null);
     setEnrollmentQrShare(null);
+    setEnableAuthorSignature(false);
     setAuthorSigningKeyBase64("");
+    setEnableManifest(false);
+    setManifestPurpose("");
+    setManifestOrganization("");
+    setAdvancedOptionsOpen(false);
     encryptQuorum.resetVerification();
     if (errorTab === "encrypt") {
       job.setError(null);
@@ -561,6 +586,9 @@ export const App: React.FC = () => {
   };
 
   const handleResetDecrypt = () => {
+    if (decryptCompletionData?.decryptedBytes) {
+      decryptCompletionData.decryptedBytes.fill(0);
+    }
     setDecryptFilePath(null);
     setDecryptFileName(null);
     setDecryptFileSize(null);
@@ -581,6 +609,34 @@ export const App: React.FC = () => {
     }
   };
 
+  const hasActiveEncryptSession = Boolean(encryptFilePath || encryptCompletionData);
+  const hasActiveDecryptSession = Boolean(
+    decryptFilePath || containerMetadata || decryptCompletionData,
+  );
+
+  const pausedSettingsSession: PausedSessionInfo | null = (() => {
+    if (lastWorkflowTab === "decrypt" && hasActiveDecryptSession) {
+      return {
+        tab: "decrypt",
+        fileName: decryptFileName || "Encrypted Container",
+      };
+    }
+    if (hasActiveEncryptSession) {
+      return {
+        tab: "encrypt",
+        fileName: encryptFileName || "Selected File",
+        hasExportedShares: Boolean(encryptCompletionData?.shares?.length),
+      };
+    }
+    if (hasActiveDecryptSession) {
+      return {
+        tab: "decrypt",
+        fileName: decryptFileName || "Encrypted Container",
+      };
+    }
+    return null;
+  })();
+
   const unsavedEncryptSharesCount = encryptCompletionData?.shares
     ? encryptCompletionData.shares.filter((s) => !encryptSavedStatus[s.custodian_id]).length
     : 0;
@@ -599,10 +655,12 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         unsavedEncryptSharesCount={unsavedEncryptSharesCount}
+        hasActiveEncryptSession={hasActiveEncryptSession}
+        hasActiveDecryptSession={hasActiveDecryptSession}
         disabled={job.isRunning}
       />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Browser WebAssembly Runtime Notice Strip */}
         {!capabilities.isDesktop &&
           (capabilities.wasmStatus === "error" ? (
@@ -683,7 +741,7 @@ export const App: React.FC = () => {
                     onShareExported={handleMarkEncryptShareExported}
                     zipSavedPath={encryptZipSavedPath}
                     onZipSaved={handleEncryptZipSaved}
-                    onOpenSettings={() => handleTabChange("settings")}
+                    onOpenSettings={() => handleOpenSettings("smtp")}
                     onDone={handleResetEncrypt}
                     onEnrollPhone={(share) => setEnrollmentQrShare(share)}
                   />
@@ -697,214 +755,230 @@ export const App: React.FC = () => {
                     />
                   )}
                 </>
-              ) : (
-                <div className="space-y-6">
+              ) : !encryptFilePath ? (
+                <div className="max-w-4xl mx-auto">
                   <FileDropzone
                     onFileSelected={handleEncryptFileSelected}
                     selectedFileName={encryptFileName}
                     selectedFileSize={encryptFileSize}
                     acceptDencOnly={false}
                   />
+                </div>
+              ) : (
+                <div
+                  data-testid="encrypt-two-pane-grid"
+                  className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+                >
+                  {/* Left Pane (5 cols): File Summary, Quorum Policy, Advanced Options, Primary CTA */}
+                  <section
+                    aria-label="Encryption Configuration"
+                    className="lg:col-span-5 flex flex-col gap-3.5"
+                  >
+                    <FileDropzone
+                      onFileSelected={handleEncryptFileSelected}
+                      selectedFileName={encryptFileName}
+                      selectedFileSize={encryptFileSize}
+                      acceptDencOnly={false}
+                      compact={true}
+                    />
 
-                  {encryptFilePath && (
-                    <>
-                      <QuorumConfigurator
-                        thresholdK={encryptQuorum.thresholdK}
-                        totalN={encryptQuorum.totalN}
-                        cipher={encryptQuorum.cipher}
-                        onThresholdChange={encryptQuorum.handleThresholdChange}
-                        onCipherChange={encryptQuorum.setCipher}
-                      />
+                    <QuorumConfigurator
+                      thresholdK={encryptQuorum.thresholdK}
+                      totalN={encryptQuorum.totalN}
+                      cipher={encryptQuorum.cipher}
+                      onThresholdChange={encryptQuorum.handleThresholdChange}
+                      onCipherChange={encryptQuorum.setCipher}
+                      compact={true}
+                    />
 
-                      <ThresholdMeter
-                        requiredK={encryptQuorum.thresholdK}
-                        totalN={encryptQuorum.totalN}
-                        providedCount={encryptQuorum.verifiedCount}
-                        isUnlocked={encryptQuorum.isQuorumMet}
-                      />
-
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                            Custodian Credentials Configuration ({encryptQuorum.totalN} Quadrants)
-                          </h3>
-                          <span className="text-xs text-slate-500 font-mono">
-                            Assign passphrases or key files per party
-                          </span>
-                        </div>
-
-                        <CustodianGrid
-                          custodians={encryptQuorum.custodians}
-                          mode="encrypt_setup"
-                          onCredentialSubmit={encryptQuorum.handleCredentialSubmit}
-                          onUpdateSetup={encryptQuorum.handleUpdateSetup}
-                        />
-                      </div>
-
-                      {/* Container Governance & Compliance Manifest */}
-                      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
-                        <div className="flex items-center justify-between">
-                          <label className="flex items-center gap-2.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={enableManifest}
-                              onChange={(e) => setEnableManifest(e.target.checked)}
-                              className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
-                            />
-                            <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                              <Tag className="h-4 w-4 text-cyan-400" />
-                              <span>Embed Governance & Compliance Manifest (Optional)</span>
-                            </span>
-                          </label>
-                          <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded-md">
-                            Provenance Passport
-                          </span>
-                        </div>
-
-                        {enableManifest && (
-                          <div className="space-y-3 pt-2 border-t border-slate-800 animate-in fade-in">
-                            {/* Classification Selector */}
-                            <div className="space-y-1.5">
-                              <span className="block text-[11px] font-medium text-slate-300">
-                                Security Classification Level
+                    {/* Collapsed-by-default Advanced Options Disclosure Panel */}
+                    <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 backdrop-blur-md overflow-hidden">
+                      <button
+                        type="button"
+                        aria-expanded={advancedOptionsOpen}
+                        onClick={() => setAdvancedOptionsOpen((prev) => !prev)}
+                        className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-slate-900 transition-colors cursor-pointer group focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-slate-200 group-hover:text-white flex items-center gap-2">
+                            <span>Advanced Options (Optional)</span>
+                            {(enableManifest || enableAuthorSignature) && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-cyan-950/80 text-cyan-300 border border-cyan-500/30">
+                                Active
                               </span>
-                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                                {[
-                                  {
-                                    id: "TOP_SECRET",
-                                    label: "Top Secret 🔴",
-                                    border: "hover:border-rose-500",
-                                    active: "bg-rose-500/20 text-rose-400 border-rose-500/50",
-                                  },
-                                  {
-                                    id: "CONFIDENTIAL",
-                                    label: "Confidential 🟠",
-                                    border: "hover:border-amber-500",
-                                    active: "bg-amber-500/20 text-amber-400 border-amber-500/50",
-                                  },
-                                  {
-                                    id: "INTERNAL",
-                                    label: "Internal 🔵",
-                                    border: "hover:border-blue-500",
-                                    active: "bg-blue-500/20 text-blue-400 border-blue-500/50",
-                                  },
-                                  {
-                                    id: "RESTRICTED",
-                                    label: "Restricted 🟣",
-                                    border: "hover:border-purple-500",
-                                    active: "bg-purple-500/20 text-purple-400 border-purple-500/50",
-                                  },
-                                  {
-                                    id: "GENERAL",
-                                    label: "General 🟢",
-                                    border: "hover:border-emerald-500",
-                                    active:
-                                      "bg-emerald-500/20 text-emerald-400 border-emerald-500/50",
-                                  },
-                                ].map((lvl) => (
-                                  <button
-                                    key={lvl.id}
-                                    type="button"
-                                    onClick={() => setManifestClassification(lvl.id)}
-                                    className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold font-mono border transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                                      manifestClassification === lvl.id
-                                        ? lvl.active
-                                        : `bg-slate-950 text-slate-400 border-slate-800 ${lvl.border}`
-                                    }`}
-                                  >
-                                    {lvl.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div className="space-y-1">
-                                <label
-                                  htmlFor="manifest-purpose-input"
-                                  className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
-                                >
-                                  <FileText className="w-3 h-3 text-slate-400" />
-                                  <span>Purpose / Scope Summary</span>
-                                </label>
-                                <input
-                                  id="manifest-purpose-input"
-                                  type="text"
-                                  value={manifestPurpose}
-                                  onChange={(e) => setManifestPurpose(e.target.value)}
-                                  placeholder="e.g. Q3 Financial Audit & Disaster Recovery Archive"
-                                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                                />
-                              </div>
-
-                              <div className="space-y-1">
-                                <label
-                                  htmlFor="manifest-org-input"
-                                  className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
-                                >
-                                  <Building2 className="w-3 h-3 text-slate-400" />
-                                  <span>Issuing Organization / Dept</span>
-                                </label>
-                                <input
-                                  id="manifest-org-input"
-                                  type="text"
-                                  value={manifestOrganization}
-                                  onChange={(e) => setManifestOrganization(e.target.value)}
-                                  placeholder="e.g. Tokyo Treasury & Corporate Legal"
-                                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
-                                />
-                              </div>
-                            </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-
-                      {/* Author Digital Signature (NIST FIPS 204 ML-DSA-65) */}
-                      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-3 backdrop-blur-md">
-                        <div className="flex items-center justify-between">
-                          <label className="flex items-center gap-2.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={enableAuthorSignature}
-                              onChange={(e) => setEnableAuthorSignature(e.target.checked)}
-                              className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
-                            />
-                            <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                              <ShieldCheck className="h-4 w-4 text-indigo-400" />
-                              <span>Digitally Sign Container (NIST FIPS 204 ML-DSA-65)</span>
-                            </span>
-                          </label>
-                          <span className="text-[10px] font-mono text-indigo-300 bg-indigo-950/60 border border-indigo-800/40 px-2 py-0.5 rounded-md">
-                            Anti-Tamper & Origin Proof
-                          </span>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            Governance manifest &amp; author digital signature
+                          </div>
                         </div>
+                        <ChevronDown
+                          className={cn(
+                            "h-4 w-4 text-slate-400 group-hover:text-slate-200 transition-transform duration-200 shrink-0",
+                            advancedOptionsOpen && "rotate-180",
+                          )}
+                        />
+                      </button>
 
-                        {enableAuthorSignature && (
-                          <div className="space-y-3 pt-1 border-t border-slate-800 animate-in fade-in">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div className="space-y-1">
-                                <label
-                                  htmlFor="author-label-input"
-                                  className="text-[11px] font-medium text-slate-300"
-                                >
-                                  Author / Officer Identity
-                                </label>
+                      {advancedOptionsOpen && (
+                        <div className="px-4 pb-4 pt-3 border-t border-slate-800/80 space-y-3.5">
+                          {/* Container Governance & Compliance Manifest */}
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3.5 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="flex items-center gap-2 cursor-pointer">
                                 <input
-                                  id="author-label-input"
-                                  type="text"
-                                  value={authorLabel}
-                                  onChange={(e) => setAuthorLabel(e.target.value)}
-                                  placeholder="e.g. Alice - Chief Security Officer"
-                                  className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                  type="checkbox"
+                                  checked={enableManifest}
+                                  onChange={(e) => setEnableManifest(e.target.checked)}
+                                  className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
                                 />
-                              </div>
+                                <span className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                                  <Tag className="h-3.5 w-3.5 text-cyan-400" />
+                                  <span>Embed Governance &amp; Compliance Manifest (Optional)</span>
+                                </span>
+                              </label>
+                            </div>
 
-                              <div className="space-y-1 flex flex-col justify-end">
+                            {enableManifest && (
+                              <div className="space-y-3 pt-2 border-t border-slate-800 animate-in fade-in">
+                                <div className="space-y-1.5">
+                                  <span className="block text-[11px] font-medium text-slate-300">
+                                    Security Classification Level
+                                  </span>
+                                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                    {[
+                                      {
+                                        id: "TOP_SECRET",
+                                        label: "Top Secret",
+                                        border: "hover:border-rose-500",
+                                        active: "bg-rose-500/20 text-rose-400 border-rose-500/50",
+                                      },
+                                      {
+                                        id: "CONFIDENTIAL",
+                                        label: "Confidential",
+                                        border: "hover:border-amber-500",
+                                        active:
+                                          "bg-amber-500/20 text-amber-400 border-amber-500/50",
+                                      },
+                                      {
+                                        id: "INTERNAL",
+                                        label: "Internal",
+                                        border: "hover:border-blue-500",
+                                        active: "bg-blue-500/20 text-blue-400 border-blue-500/50",
+                                      },
+                                      {
+                                        id: "RESTRICTED",
+                                        label: "Restricted",
+                                        border: "hover:border-purple-500",
+                                        active:
+                                          "bg-purple-500/20 text-purple-400 border-purple-500/50",
+                                      },
+                                      {
+                                        id: "GENERAL",
+                                        label: "General",
+                                        border: "hover:border-emerald-500",
+                                        active:
+                                          "bg-emerald-500/20 text-emerald-400 border-emerald-500/50",
+                                      },
+                                    ].map((lvl) => (
+                                      <button
+                                        key={lvl.id}
+                                        type="button"
+                                        onClick={() => setManifestClassification(lvl.id)}
+                                        className={`px-2 py-1.5 rounded-lg text-[11px] font-semibold font-mono border transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                                          manifestClassification === lvl.id
+                                            ? lvl.active
+                                            : `bg-slate-950 text-slate-400 border-slate-800 ${lvl.border}`
+                                        }`}
+                                      >
+                                        {lvl.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                <div className="space-y-2.5">
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor="manifest-purpose-input"
+                                      className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
+                                    >
+                                      <FileText className="w-3 h-3 text-slate-400" />
+                                      <span>Purpose / Scope Summary</span>
+                                    </label>
+                                    <input
+                                      id="manifest-purpose-input"
+                                      type="text"
+                                      value={manifestPurpose}
+                                      onChange={(e) => setManifestPurpose(e.target.value)}
+                                      placeholder="e.g. Q3 Financial Audit & Disaster Recovery Archive"
+                                      className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                                    />
+                                  </div>
+
+                                  <div className="space-y-1">
+                                    <label
+                                      htmlFor="manifest-org-input"
+                                      className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
+                                    >
+                                      <Building2 className="w-3 h-3 text-slate-400" />
+                                      <span>Issuing Organization / Dept</span>
+                                    </label>
+                                    <input
+                                      id="manifest-org-input"
+                                      type="text"
+                                      value={manifestOrganization}
+                                      onChange={(e) => setManifestOrganization(e.target.value)}
+                                      placeholder="e.g. Tokyo Treasury & Corporate Legal"
+                                      className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-500 focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Author Digital Signature */}
+                          <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-3.5 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={enableAuthorSignature}
+                                  onChange={(e) => setEnableAuthorSignature(e.target.checked)}
+                                  className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
+                                />
+                                <span className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
+                                  <ShieldCheck className="h-3.5 w-3.5 text-indigo-400" />
+                                  <span>Sign Container with Author Key</span>
+                                </span>
+                              </label>
+                            </div>
+
+                            {enableAuthorSignature && (
+                              <div className="space-y-2.5 pt-2 border-t border-slate-800 animate-in fade-in">
+                                <div className="space-y-1">
+                                  <label
+                                    htmlFor="author-label-input"
+                                    className="text-[11px] font-medium text-slate-300"
+                                  >
+                                    Author / Officer Identity
+                                  </label>
+                                  <input
+                                    id="author-label-input"
+                                    type="text"
+                                    value={authorLabel}
+                                    onChange={(e) => setAuthorLabel(e.target.value)}
+                                    placeholder="e.g. Alice - Chief Security Officer"
+                                    className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                  />
+                                </div>
+
                                 <button
                                   type="button"
                                   onClick={handleGenerateAuthorKey}
                                   disabled={isGeneratingAuthorKey}
-                                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
                                 >
                                   <RefreshCw
                                     className={cn(
@@ -915,45 +989,101 @@ export const App: React.FC = () => {
                                   <span>
                                     {isGeneratingAuthorKey
                                       ? "Generating Key..."
-                                      : "⚡ Generate 1-Click Signing Key"}
+                                      : "Generate Signing Key"}
                                   </span>
                                 </button>
-                              </div>
-                            </div>
 
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                                <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
-                                {authorSigningKeyBase64 && (
-                                  <span className="text-emerald-400 flex items-center gap-1">
-                                    <ShieldCheck className="h-3 w-3" /> Key Loaded
-                                  </span>
-                                )}
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                                    <label
+                                      htmlFor="author-signing-key-input"
+                                      className="font-medium"
+                                    >
+                                      Author Signing Key
+                                    </label>
+                                    {authorSigningKeyBase64 && (
+                                      <span className="text-[10px] font-mono text-emerald-400 flex items-center gap-1">
+                                        <ShieldCheck className="h-3 w-3" /> Key Loaded
+                                      </span>
+                                    )}
+                                  </div>
+                                  <input
+                                    id="author-signing-key-input"
+                                    type="password"
+                                    value={authorSigningKeyBase64}
+                                    onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
+                                    placeholder="Paste signing key or click generate above..."
+                                    className="w-full rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                  />
+                                </div>
                               </div>
-                              <input
-                                type="password"
-                                value={authorSigningKeyBase64}
-                                onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
-                                placeholder="Paste 32-byte Base64 ML-DSA Seed or click generate above..."
-                                className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 font-mono focus:border-indigo-500 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
-                              />
-                            </div>
+                            )}
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      )}
+                    </div>
 
-                      <div className="pt-2">
+                    {/* Primary Action & Clear Session */}
+                    <div className="flex flex-col gap-2 pt-0.5">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[11px] text-slate-400">
+                          {encryptQuorum.isEncryptReady
+                            ? "Ready to seal container"
+                            : `${encryptQuorum.configuredCount} of ${encryptQuorum.totalN} custodians ready`}
+                        </span>
                         <button
                           type="button"
-                          onClick={handleStartEncryption}
-                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                          onClick={handleResetEncrypt}
+                          className="text-xs font-medium text-slate-400 hover:text-rose-400 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded px-1 py-0.5"
                         >
-                          <Lock className="h-4 w-4" />
-                          <span>Start Zero-Trust Dual-Control Encryption</span>
+                          Clear Session
                         </button>
                       </div>
-                    </>
-                  )}
+                      <button
+                        type="button"
+                        onClick={handleStartEncryption}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 py-3.5 px-4 text-sm font-bold text-slate-950 shadow-[0_0_24px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                      >
+                        <Lock className="h-4 w-4" />
+                        <span>Encrypt &amp; Seal Container</span>
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* Right Pane (7 cols): Threshold Meter & Custodian Grid */}
+                  <section
+                    aria-label="Custodian Threshold and Credentials"
+                    className="lg:col-span-7 flex flex-col gap-4"
+                  >
+                    <ThresholdMeter
+                      requiredK={encryptQuorum.thresholdK}
+                      totalN={encryptQuorum.totalN}
+                      providedCount={encryptQuorum.verifiedCount}
+                      isUnlocked={encryptQuorum.isQuorumMet}
+                    />
+
+                    <div className="space-y-3">
+                      <div className="flex items-baseline justify-between flex-wrap gap-2 px-0.5">
+                        <h3 className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                          Custodian Credentials ({encryptQuorum.totalN} Custodians)
+                        </h3>
+                        <span className="text-xs text-slate-400">
+                          Assign passphrases or key files per party
+                        </span>
+                      </div>
+
+                      <CustodianGrid
+                        custodians={encryptQuorum.custodians}
+                        mode="encrypt_setup"
+                        columns={2}
+                        resetKey={encryptQuorum.resetKey}
+                        onCredentialSubmit={encryptQuorum.handleCredentialSubmit}
+                        onUpdateSetup={encryptQuorum.handleUpdateSetup}
+                        onEditCustodian={encryptQuorum.handleUnlockCustodian}
+                        onOpenSettings={handleOpenSettings}
+                      />
+                    </div>
+                  </section>
                 </div>
               ))}
 
@@ -1006,6 +1136,7 @@ export const App: React.FC = () => {
                         <CustodianGrid
                           custodians={decryptQuorum.custodians}
                           mode="decrypt_unlock"
+                          resetKey={decryptQuorum.resetKey}
                           onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
                           onAirGapClick={(id) => {
                             const c = containerMetadata?.custodians.find(
@@ -1013,6 +1144,7 @@ export const App: React.FC = () => {
                             );
                             if (c) setAirGapModalCustodian(c);
                           }}
+                          onOpenSettings={handleOpenSettings}
                         />
                       </div>
 
@@ -1044,7 +1176,16 @@ export const App: React.FC = () => {
                         onSelectAction={handleCollisionAction}
                       />
 
-                      <div className="pt-2">
+                      <div className="pt-2 space-y-2">
+                        <div className="flex justify-end px-1">
+                          <button
+                            type="button"
+                            onClick={handleResetDecrypt}
+                            className="text-xs font-medium text-slate-400 hover:text-rose-400 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded px-1 py-0.5"
+                          >
+                            Clear Session
+                          </button>
+                        </div>
                         <button
                           type="button"
                           disabled={!decryptQuorum.isQuorumMet}
@@ -1067,7 +1208,13 @@ export const App: React.FC = () => {
             {activeTab === "history" && <AuditHistoryView />}
 
             {/* 5. SETTINGS & EMAIL DISPATCH TAB */}
-            {activeTab === "settings" && <SettingsTab />}
+            {activeTab === "settings" && (
+              <SettingsTab
+                initialSection={settingsSection}
+                pausedSession={pausedSettingsSession}
+                onReturnToSession={(tab) => handleTabChange(tab)}
+              />
+            )}
           </>
         )}
       </main>

@@ -68,6 +68,7 @@ interface CustodianCardProps {
   }) => void;
   onEdit?: () => void;
   onAirGapClick?: (custodianId: number) => void;
+  onOpenSettings?: (section?: "hardware" | "smtp") => void;
 }
 
 export const CustodianCard: React.FC<CustodianCardProps> = ({
@@ -84,6 +85,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   onUpdateSetup,
   onEdit,
   onAirGapClick,
+  onOpenSettings,
 }) => {
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
     authType === ("postquantum" as unknown) ? "pqc" : authType,
@@ -638,9 +640,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 {mode === "encrypt_setup" ? currentLabel : label}
               </h4>
             )}
-            <span className="text-[11px] text-slate-400 font-mono">
-              Custodian Quadrant #{custodianId}
-            </span>
+            <span className="text-[11px] text-slate-400 font-mono">Custodian #{custodianId}</span>
           </div>
         </div>
 
@@ -1122,8 +1122,17 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         </div>
                         <p className="text-[11px] text-slate-400">
                           Please insert your physical YubiKey into a USB port, or enable Simulator
-                          Mode in the Settings tab.
+                          Mode in Settings. Your current session will remain intact.
                         </p>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSettings("hardware")}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-950/40 text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-amber-400 focus-visible:outline-none"
+                          >
+                            Open Hardware Settings
+                          </button>
+                        )}
                       </div>
                     )}
 

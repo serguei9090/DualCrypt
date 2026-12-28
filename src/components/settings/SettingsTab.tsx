@@ -1,16 +1,36 @@
-import { Cpu, Globe, Info, Mail, Settings, Sliders } from "lucide-react";
+import { ArrowLeft, Cpu, Globe, Info, Mail, Settings, Sliders } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AboutPanel } from "./panels/AboutPanel";
 import { CryptoDefaultsPanel } from "./panels/CryptoDefaultsPanel";
 import { HardwarePanel } from "./panels/HardwarePanel";
 import { SmtpPanel } from "./panels/SmtpPanel";
 import { WebServerPanel } from "./panels/WebServerPanel";
 
-type SettingsSection = "smtp" | "webserver" | "hardware" | "crypto" | "about";
+export type SettingsSection = "smtp" | "webserver" | "hardware" | "crypto" | "about";
 
-export const SettingsTab: React.FC = () => {
-  const [activeSection, setActiveSection] = useState<SettingsSection>("smtp");
+export interface PausedSessionInfo {
+  tab: "encrypt" | "decrypt";
+  fileName: string;
+  hasExportedShares?: boolean;
+}
+
+interface SettingsTabProps {
+  initialSection?: SettingsSection;
+  pausedSession?: PausedSessionInfo | null;
+  onReturnToSession?: (tab: "encrypt" | "decrypt") => void;
+}
+
+export const SettingsTab: React.FC<SettingsTabProps> = ({
+  initialSection = "smtp",
+  pausedSession = null,
+  onReturnToSession,
+}) => {
+  const [activeSection, setActiveSection] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
 
   const navigationItems = [
     {
@@ -52,6 +72,42 @@ export const SettingsTab: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {pausedSession && onReturnToSession && (
+        <div
+          data-testid="settings-return-banner"
+          className="rounded-xl border border-cyan-500/35 bg-cyan-950/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 backdrop-blur-md"
+        >
+          <div className="flex items-center gap-2.5 text-xs text-slate-200 min-w-0">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)] shrink-0" />
+            <span className="truncate">
+              {pausedSession.hasExportedShares ? (
+                <>
+                  <span className="font-semibold text-cyan-300">Exported shares waiting:</span>{" "}
+                  <span className="font-mono text-slate-100">{pausedSession.fileName}</span> is
+                  preserved in Encrypt &amp; Split.
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold text-cyan-300">
+                    Active {pausedSession.tab === "encrypt" ? "Encrypt" : "Decrypt"} session paused:
+                  </span>{" "}
+                  <span className="font-mono text-slate-100">{pausedSession.fileName}</span> remains
+                  intact.
+                </>
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onReturnToSession(pausedSession.tab)}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 text-xs font-semibold text-cyan-200 transition-colors shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Return to {pausedSession.tab === "encrypt" ? "Encrypt" : "Decrypt"}</span>
+          </button>
+        </div>
+      )}
+
       {/* Settings Header */}
       <div className="flex items-center justify-between border-b border-slate-800 pb-4">
         <div className="flex items-center gap-3">
