@@ -105,19 +105,27 @@ export const AccessibleDialog: React.FC<AccessibleDialogProps> = ({
         >
           <div
             className={cn(
-              "flex items-center justify-between gap-2 border-b border-slate-800 pb-3 shrink-0",
+              "flex items-start justify-between gap-2 border-b border-slate-800 pb-3 shrink-0",
               headerClassName,
             )}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               {headerIcon}
-              <div className="min-w-0">
-                <Dialog.Title className={cn("text-xs font-bold font-mono", titleClassName)}>
+              <div className="min-w-0 flex-1">
+                <Dialog.Title
+                  className={cn(
+                    "text-xs font-bold font-mono [overflow-wrap:anywhere]",
+                    titleClassName,
+                  )}
+                >
                   {title}
                 </Dialog.Title>
                 {description ? (
                   <Dialog.Description
-                    className={cn("text-[10px] text-slate-400", descriptionClassName)}
+                    className={cn(
+                      "text-[10px] text-slate-400 [overflow-wrap:anywhere]",
+                      descriptionClassName,
+                    )}
                   >
                     {description}
                   </Dialog.Description>

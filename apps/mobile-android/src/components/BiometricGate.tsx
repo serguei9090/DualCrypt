@@ -427,7 +427,7 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
             type="button"
             onClick={handleBiometricAuth}
             disabled={isPrompting || isProcessing}
-            className="w-full h-12 rounded-xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.99] text-[#070B12] font-semibold text-[15px] flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(6,182,212,0.28)] transition-all cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            className="w-full min-h-12 py-2.5 px-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.99] text-[#070B12] font-semibold text-[15px] flex items-center justify-center gap-2.5 shadow-[0_0_24px_rgba(6,182,212,0.28)] transition-all cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
           >
             <Fingerprint className="w-5 h-5" />
             <span>
@@ -480,7 +480,7 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
 
       {/* Master PIN Input & Unlock Row */}
       <section className="w-full" aria-label="Master PIN unlock">
-        <form onSubmit={handlePinUnlock} className="w-full flex items-center gap-2.5">
+        <form onSubmit={handlePinUnlock} className="w-full flex flex-wrap items-center gap-2.5">
           <input
             aria-label="4-8 Digit Numeric PIN"
             type="password"
@@ -491,7 +491,7 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
             value={unlockPin}
             onChange={(e) => setUnlockPin(sanitizePinInput(e.target.value))}
             placeholder="4-8 Digit Numeric PIN"
-            className={`flex-1 h-11 rounded-xl border px-4 text-center text-sm font-mono tracking-[0.25em] placeholder:font-sans placeholder:tracking-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cyan-500 ${
+            className={`flex-1 min-w-0 min-h-11 py-2 rounded-xl border px-4 text-center text-sm font-mono tracking-[0.25em] placeholder:font-sans placeholder:tracking-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-cyan-500 ${
               theme === "dark"
                 ? "bg-[#0B111E] border-slate-800 text-white placeholder:text-slate-500 focus:border-cyan-500/60"
                 : "bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-cyan-600 shadow-sm"
@@ -500,7 +500,7 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
           <button
             type="submit"
             disabled={isProcessing || isPrompting}
-            className={`h-11 px-5 rounded-xl border font-medium text-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+            className={`min-h-11 py-2 px-5 rounded-xl border font-medium text-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
               theme === "dark"
                 ? "bg-[#161F33] hover:bg-slate-800 border-slate-700/70 text-slate-200"
                 : "bg-slate-800 hover:bg-slate-900 border-slate-800 text-white"
