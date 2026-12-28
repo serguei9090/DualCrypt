@@ -1,16 +1,29 @@
 import { Cpu, Globe, Info, Mail, Settings, Sliders } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { CryptoDefaults } from "../../lib/cryptoDefaultsStore";
 import { AboutPanel } from "./panels/AboutPanel";
 import { CryptoDefaultsPanel } from "./panels/CryptoDefaultsPanel";
 import { HardwarePanel } from "./panels/HardwarePanel";
 import { SmtpPanel } from "./panels/SmtpPanel";
 import { WebServerPanel } from "./panels/WebServerPanel";
 
-type SettingsSection = "smtp" | "webserver" | "hardware" | "crypto" | "about";
+export type SettingsSection = "smtp" | "webserver" | "hardware" | "crypto" | "about";
 
-export const SettingsTab: React.FC = () => {
-  const [activeSection, setActiveSection] = useState<SettingsSection>("smtp");
+interface SettingsTabProps {
+  initialSection?: SettingsSection;
+  onCryptoDefaultsChange?: (defaults: CryptoDefaults) => void;
+}
+
+export const SettingsTab: React.FC<SettingsTabProps> = ({
+  initialSection = "smtp",
+  onCryptoDefaultsChange,
+}) => {
+  const [activeSection, setActiveSection] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
 
   const navigationItems = [
     {
@@ -130,7 +143,9 @@ export const SettingsTab: React.FC = () => {
           {activeSection === "smtp" && <SmtpPanel />}
           {activeSection === "webserver" && <WebServerPanel />}
           {activeSection === "hardware" && <HardwarePanel />}
-          {activeSection === "crypto" && <CryptoDefaultsPanel />}
+          {activeSection === "crypto" && (
+            <CryptoDefaultsPanel onDefaultsChange={onCryptoDefaultsChange} />
+          )}
           {activeSection === "about" && <AboutPanel />}
         </div>
       </div>

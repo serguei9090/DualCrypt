@@ -28,10 +28,11 @@ import { type ActiveTab, TabNav } from "./components/layout/TabNav";
 import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
-import { SettingsTab } from "./components/settings/SettingsTab";
+import { type SettingsSection, SettingsTab } from "./components/settings/SettingsTab";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
+import { type CryptoDefaults, loadCryptoDefaults } from "./lib/cryptoDefaultsStore";
 import { logAuditEvent } from "./lib/historyStore";
 import {
   checkPathCollision,
@@ -64,6 +65,8 @@ interface CompletionData {
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("encrypt");
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>("smtp");
+  const [cryptoDefaults, setCryptoDefaults] = useState<CryptoDefaults>(() => loadCryptoDefaults());
 
   // Encrypt Tab Workflow State
   const [encryptFilePath, setEncryptFilePath] = useState<string | null>(null);
@@ -130,7 +133,11 @@ export const App: React.FC = () => {
   }, [capabilities.isDesktop]);
 
   // Independent Quorum States per workflow tab
-  const encryptQuorum = useQuorumState(2, 2);
+  const encryptQuorum = useQuorumState(
+    cryptoDefaults.defaultThreshold,
+    cryptoDefaults.defaultTotal,
+    cryptoDefaults.defaultCipher,
+  );
   const decryptQuorum = useQuorumState(2, 2);
 
   // Job Streaming
@@ -520,7 +527,25 @@ export const App: React.FC = () => {
 
   const handleTabChange = (tab: ActiveTab) => {
     if (job.isRunning) return;
+    if (tab === "settings") {
+      setSettingsInitialSection("smtp");
+    }
     setActiveTab(tab);
+  };
+
+  const handleOpenCryptoDefaultsSettings = () => {
+    if (job.isRunning) return;
+    setSettingsInitialSection("crypto");
+    setActiveTab("settings");
+  };
+
+  const handleCryptoDefaultsChange = (nextDefaults: CryptoDefaults) => {
+    setCryptoDefaults(nextDefaults);
+    encryptQuorum.applyDefaults(
+      nextDefaults.defaultThreshold,
+      nextDefaults.defaultTotal,
+      nextDefaults.defaultCipher,
+    );
   };
 
   const handleMarkEncryptShareExported = (custodianId: number, statusLabel: string) => {
@@ -553,7 +578,12 @@ export const App: React.FC = () => {
     setEncryptZipSavedPath(null);
     setEnrollmentQrShare(null);
     setAuthorSigningKeyBase64("");
-    encryptQuorum.resetVerification();
+    encryptQuorum.applyDefaults(
+      cryptoDefaults.defaultThreshold,
+      cryptoDefaults.defaultTotal,
+      cryptoDefaults.defaultCipher,
+      { resetCredentials: true },
+    );
     if (errorTab === "encrypt") {
       job.setError(null);
       setErrorTab(null);
@@ -712,8 +742,14 @@ export const App: React.FC = () => {
                         thresholdK={encryptQuorum.thresholdK}
                         totalN={encryptQuorum.totalN}
                         cipher={encryptQuorum.cipher}
+                        isUsingSavedDefaults={
+                          encryptQuorum.thresholdK === cryptoDefaults.defaultThreshold &&
+                          encryptQuorum.totalN === cryptoDefaults.defaultTotal &&
+                          encryptQuorum.cipher === cryptoDefaults.defaultCipher
+                        }
                         onThresholdChange={encryptQuorum.handleThresholdChange}
                         onCipherChange={encryptQuorum.setCipher}
+                        onOpenDefaultsSettings={handleOpenCryptoDefaultsSettings}
                       />
 
                       <ThresholdMeter
@@ -1067,7 +1103,12 @@ export const App: React.FC = () => {
             {activeTab === "history" && <AuditHistoryView />}
 
             {/* 5. SETTINGS & EMAIL DISPATCH TAB */}
-            {activeTab === "settings" && <SettingsTab />}
+            {activeTab === "settings" && (
+              <SettingsTab
+                initialSection={settingsInitialSection}
+                onCryptoDefaultsChange={handleCryptoDefaultsChange}
+              />
+            )}
           </>
         )}
       </main>
