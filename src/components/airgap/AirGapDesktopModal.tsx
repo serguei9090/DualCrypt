@@ -1,6 +1,6 @@
 import { CheckCircle2, Shield, Smartphone } from "lucide-react";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   type AirGapChallenge,
   type AirGapResponse,
@@ -56,13 +56,16 @@ export const AirGapDesktopModal: React.FC<AirGapDesktopModalProps> = ({
     return encodePayloadToFrames(challenge, 180);
   }, [custodian, containerMetadata, fileName]);
 
-  const handleScanCompleted = (resp: AirGapResponse) => {
-    setCompletedResponse(resp);
-    setTimeout(() => {
-      onResponseReceived(resp);
-      onClose();
-    }, 1200);
-  };
+  const handleScanCompleted = useCallback(
+    (resp: AirGapResponse) => {
+      setCompletedResponse(resp);
+      setTimeout(() => {
+        onResponseReceived(resp);
+        onClose();
+      }, 1200);
+    },
+    [onResponseReceived, onClose],
+  );
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();

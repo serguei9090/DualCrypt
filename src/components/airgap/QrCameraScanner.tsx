@@ -1,7 +1,12 @@
 import jsQR from "jsqr";
 import { AlertCircle, Camera, CheckCircle2, Clipboard, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AirGapFrameCollector, type CollectorProgress } from "../../lib/airgapProtocol";
+import {
+  AirGapFrameCollector,
+  type CollectorProgress,
+  createQrScanLoopState,
+  runQrScanStep,
+} from "../../lib/airgapProtocol";
 
 interface QrCameraScannerProps<T> {
   onCompleted: (payload: T) => void;
@@ -28,8 +33,19 @@ export function QrCameraScanner<T>({
   });
   const [isScanning, setIsScanning] = useState(true);
   const collectorRef = useRef<AirGapFrameCollector<T>>(new AirGapFrameCollector<T>());
+  const lastProgressRef = useRef<CollectorProgress<T>>({
+    completed: false,
+    receivedCount: 0,
+    totalCount: 0,
+    percentage: 0,
+  });
+  const onCompletedRef = useRef(onCompleted);
   const isMountedRef = useRef(true);
   const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    onCompletedRef.current = onCompleted;
+  }, [onCompleted]);
 
   const stopStream = useCallback(() => {
     if (streamRef.current) {
@@ -121,38 +137,35 @@ export function QrCameraScanner<T>({
   }, [startCamera, stopStream]);
 
   useEffect(() => {
-    let animFrameId: number | null = null;
+    if (!isScanning) return;
 
-    const scanLoop = () => {
+    let animFrameId: number | null = null;
+    const scanState = createQrScanLoopState<HTMLVideoElement>();
+    const decodeFrame = (data: Uint8ClampedArray, width: number, height: number) =>
+      jsQR(data, width, height, { inversionAttempts: "dontInvert" });
+
+    const scanLoop = (now: number) => {
       if (!isScanning || !isMountedRef.current) return;
 
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
+      const stepResult = runQrScanStep({
+        now,
+        video: videoRef.current,
+        canvas: canvasRef.current,
+        state: scanState,
+        collector: collectorRef.current,
+        lastProgress: lastProgressRef.current,
+        decode: decodeFrame,
+        onProgress: (progress) => {
+          lastProgressRef.current = progress;
+          setCollectorProgress(progress);
+        },
+        onCompleted: (payload) => {
+          setIsScanning(false);
+          onCompletedRef.current(payload);
+        },
+      });
 
-      if (video && canvas && video.readyState >= 2 && video.videoWidth > 0) {
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (ctx) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const qrCode = jsQR(imageData.data, imageData.width, imageData.height, {
-            inversionAttempts: "dontInvert",
-          });
-
-          if (qrCode?.data) {
-            const progress = collectorRef.current.addFrame(qrCode.data);
-            setCollectorProgress(progress);
-
-            if (progress.completed && progress.payload) {
-              setIsScanning(false);
-              onCompleted(progress.payload);
-              return;
-            }
-          }
-        }
-      }
+      if (stepResult.completed) return;
 
       animFrameId = requestAnimationFrame(scanLoop);
     };
@@ -160,9 +173,9 @@ export function QrCameraScanner<T>({
     animFrameId = requestAnimationFrame(scanLoop);
 
     return () => {
-      if (animFrameId) cancelAnimationFrame(animFrameId);
+      if (animFrameId !== null) cancelAnimationFrame(animFrameId);
     };
-  }, [isScanning, onCompleted]);
+  }, [isScanning]);
 
   return (
     <div className={`flex flex-col items-center gap-3 ${className}`}>

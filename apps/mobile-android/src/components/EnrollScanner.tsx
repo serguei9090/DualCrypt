@@ -1,6 +1,6 @@
 import { AlertCircle, ArrowLeft, CheckCircle2 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   type AirGapEnrollmentKey,
   AirGapFrameCollector,
@@ -28,15 +28,18 @@ export const EnrollScanner: React.FC<EnrollScannerProps> = ({
   const [manualInput, setManualInput] = useState("");
   const [manualError, setManualError] = useState<string | null>(null);
 
-  const handleKeyScanned = async (key: AirGapEnrollmentKey) => {
-    if (sessionKey && salt) {
-      await saveEncryptedVaultKey(key, sessionKey, salt);
-    }
-    setEnrolledKey(key);
-    setTimeout(() => {
-      onEnrolledSuccess();
-    }, 1200);
-  };
+  const handleKeyScanned = useCallback(
+    async (key: AirGapEnrollmentKey) => {
+      if (sessionKey && salt) {
+        await saveEncryptedVaultKey(key, sessionKey, salt);
+      }
+      setEnrolledKey(key);
+      setTimeout(() => {
+        onEnrolledSuccess();
+      }, 1200);
+    },
+    [sessionKey, salt, onEnrolledSuccess],
+  );
 
   const parseManualEnrollmentKey = (rawInput: string): AirGapEnrollmentKey | null => {
     const trimmed = rawInput.trim();
