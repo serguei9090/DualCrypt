@@ -8,15 +8,15 @@ use denc_core::container::{
     AuthType, CustodianDescriptor, DencHeader, DencManifest, DencSignatureBlock, FORMAT_VERSION_1,
     FORMAT_VERSION_2,
 };
+use denc_core::error::DencError;
 use denc_core::kdf::{derive_key_argon2id, generate_salt};
 use denc_core::pqc::{
     decapsulate_share_ml_kem, decrypt_pqc_keyfile_with_pin, encapsulate_share_ml_kem,
     encrypt_pqc_keyfile_with_pin, generate_ml_dsa_keypair, generate_ml_kem_keypair,
-    sign_digest_ml_dsa, verify_signature_ml_dsa, PlainPqcKeyFile, PqcEncryptedShare,
-    PqcKeyFilePayload, PqcKeypair,
+    sign_digest_ml_dsa, PlainPqcKeyFile, PqcEncryptedShare, PqcKeyFilePayload, PqcKeypair,
 };
 use denc_core::sss::{combine_shares, split_secret, KeyFilePayload, SecretShare};
-use denc_core::{CustodianCredential, EncryptionParams};
+use denc_core::{verify_header_signature, CustodianCredential, EncryptionParams};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Cursor, Write};
@@ -120,24 +120,7 @@ fn inspect_denc_internal(bytes: &[u8]) -> Result<WasmHeaderInspection, String> {
     let (header, _, _) = DencHeader::deserialize(&mut reader)
         .map_err(|e| format!("Failed to parse DENC header: {e}"))?;
 
-    let is_signature_valid = if let Some(sig) = &header.signature_block {
-        let mut unsigned_header = header.clone();
-        unsigned_header.signature_block = None;
-        if let Ok((_, draft_digest)) = unsigned_header.serialize() {
-            Some(
-                verify_signature_ml_dsa(
-                    &sig.author_public_key_base64,
-                    &draft_digest,
-                    &sig.signature_base64,
-                )
-                .unwrap_or(false),
-            )
-        } else {
-            Some(false)
-        }
-    } else {
-        None
-    };
+    let is_signature_valid = verify_header_signature(&header).unwrap_or(Some(false));
 
     let timelocks_map = header
         .manifest
@@ -398,6 +381,12 @@ fn decrypt_payload_internal(denc_bytes: &[u8], creds_json: &str) -> Result<Vec<u
     let mut reader = BufReader::new(denc_bytes);
     let (header, header_digest, header_bytes_len) = DencHeader::deserialize(&mut reader)
         .map_err(|e| format!("Deserialize header error: {e}"))?;
+
+    // Fail closed on invalid or forged ML-DSA-65 signatures before KDF or payload decryption
+    match verify_header_signature(&header) {
+        Ok(None) | Ok(Some(true)) => {}
+        Ok(Some(false)) | Err(_) => return Err(DencError::InvalidSignature.to_string()),
+    }
 
     // Enforce Time-Locked Recovery Shares (Dead Man's Quorum)
     let now_utc = current_utc_timestamp();
@@ -809,6 +798,59 @@ mod tests {
         let decrypted =
             decrypt_payload_internal(&enc.encrypted_bytes, &creds_json).expect("WASM decrypt failed");
         assert_eq!(decrypted, payload);
+
+        // Tampered header (invalid signature) must fail closed on decrypt
+        let tampered_err = decrypt_payload_internal(&tampered, &creds_json)
+            .expect_err("Tampered signed container must fail closed in WASM decrypt");
+        assert!(
+            tampered_err.contains("signature verification failed"),
+            "Expected signature verification error, got: {tampered_err}"
+        );
+
+        // Forged signature block with matching AEAD header AAD digest must also fail closed
+        let mut forged_reader = BufReader::new(enc.encrypted_bytes.as_slice());
+        let (mut forged_header, _, _) = DencHeader::deserialize(&mut forged_reader).unwrap();
+        forged_header.signature_block = Some(DencSignatureBlock {
+            algorithm: "NIST-FIPS-204-ML-DSA-65".to_string(),
+            author_label: "Forged Author".to_string(),
+            author_public_key_base64: dsa_kp.public_key_base64.clone(),
+            signature_base64: "AAAA".to_string(),
+        });
+
+        let pqc_share: PqcEncryptedShare =
+            serde_json::from_slice(&forged_header.custodians[0].encrypted_share).unwrap();
+        let alice_share = decapsulate_share_ml_kem(&kem_kp.private_key_base64, &pqc_share).unwrap();
+        let dek_vec = combine_shares(&[alice_share, creds[1].direct_share.clone().unwrap()]).unwrap();
+        let mut dek = [0u8; 32];
+        dek.copy_from_slice(&dek_vec);
+
+        let (forged_header_bytes, forged_header_digest) = forged_header.serialize().unwrap();
+        let mut forged_bytes = Vec::new();
+        forged_bytes.extend_from_slice(&forged_header_bytes);
+        let mut payload_cursor = Cursor::new(payload.as_slice());
+        encrypt_stream_chunks(
+            &mut payload_cursor,
+            &mut forged_bytes,
+            &dek,
+            &forged_header.base_nonce,
+            forged_header.cipher_suite,
+            &forged_header_digest,
+            payload.len() as u64,
+            forged_header.chunk_size as usize,
+            |_, _| {},
+            None,
+        )
+        .unwrap();
+
+        let forged_inspection = inspect_denc_internal(&forged_bytes).unwrap();
+        assert_eq!(forged_inspection.is_signature_valid, Some(false));
+
+        let forged_err = decrypt_payload_internal(&forged_bytes, &creds_json)
+            .expect_err("Forged signed container with valid AEAD AAD must fail closed in WASM");
+        assert!(
+            forged_err.contains("signature verification failed"),
+            "Expected signature verification error, got: {forged_err}"
+        );
     }
 
     #[test]

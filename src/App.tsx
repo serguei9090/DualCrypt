@@ -349,6 +349,14 @@ export const App: React.FC = () => {
   ) => {
     if (!decryptFilePath || !decryptFileName) return;
 
+    if (containerMetadata?.signature_block && containerMetadata.is_signature_valid === false) {
+      setErrorTab("decrypt");
+      job.setError(
+        "Decryption blocked: NIST FIPS 204 ML-DSA-65 author signature verification failed. This container header may be forged or tampered.",
+      );
+      return;
+    }
+
     try {
       setActiveJobTab("decrypt");
       setErrorTab(null);
@@ -422,6 +430,10 @@ export const App: React.FC = () => {
         decryptedFilename: restoredName,
       });
 
+      const isVerifiedAuthorSignature = Boolean(
+        containerMetadata?.signature_block && containerMetadata?.is_signature_valid === true,
+      );
+
       logAuditEvent({
         action: "decrypt",
         filename: decryptFileName,
@@ -431,8 +443,10 @@ export const App: React.FC = () => {
         thresholdK: decryptQuorum.thresholdK,
         cipherSuite: decryptQuorum.cipher,
         classification: containerMetadata?.manifest?.classification,
-        authorSigned: !!containerMetadata?.signature_block,
-        authorLabel: containerMetadata?.signature_block?.author_label,
+        authorSigned: isVerifiedAuthorSignature,
+        authorLabel: isVerifiedAuthorSignature
+          ? containerMetadata?.signature_block?.author_label
+          : undefined,
         status: "completed",
       });
     } catch (err) {
@@ -445,6 +459,14 @@ export const App: React.FC = () => {
   // Execute Decryption Entrypoint (with collision detection)
   const handleStartDecryption = async () => {
     if (!decryptFilePath || !decryptFileName) return;
+
+    if (containerMetadata?.signature_block && containerMetadata.is_signature_valid === false) {
+      setErrorTab("decrypt");
+      job.setError(
+        "Decryption blocked: NIST FIPS 204 ML-DSA-65 author signature verification failed. This container header may be forged or tampered.",
+      );
+      return;
+    }
 
     const isDirectoryPayload = !!containerMetadata?.manifest?.is_directory;
     const baseFolderName =
@@ -591,6 +613,9 @@ export const App: React.FC = () => {
       : encryptFileName || "Active Payload";
 
   const showErrorBanner = !!job.error && (!errorTab || errorTab === activeTab);
+  const isDecryptSignatureInvalid = Boolean(
+    containerMetadata?.signature_block && containerMetadata.is_signature_valid === false,
+  );
 
   return (
     <div className="min-h-screen bg-[#080b13] text-slate-100 cyber-grid flex flex-col font-sans">
@@ -1047,12 +1072,21 @@ export const App: React.FC = () => {
                       <div className="pt-2">
                         <button
                           type="button"
-                          disabled={!decryptQuorum.isQuorumMet}
+                          disabled={!decryptQuorum.isQuorumMet || isDecryptSignatureInvalid}
                           onClick={handleStartDecryption}
                           className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
                         >
-                          <Unlock className="h-4 w-4" />
-                          <span>Reconstruct Key & Decrypt File</span>
+                          {isDecryptSignatureInvalid ? (
+                            <>
+                              <AlertTriangle className="h-4 w-4" />
+                              <span>Decryption Blocked — Invalid Author Signature</span>
+                            </>
+                          ) : (
+                            <>
+                              <Unlock className="h-4 w-4" />
+                              <span>Reconstruct Key & Decrypt File</span>
+                            </>
+                          )}
                         </button>
                       </div>
                     </>
