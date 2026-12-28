@@ -14,6 +14,7 @@ import type React from "react";
 import { useState } from "react";
 import {
   type AirGapChallenge,
+  AirGapFrameCollector,
   type AirGapResponse,
   encodePayloadToFrames,
 } from "../../../../packages/shared-airgap/src/index";
@@ -37,6 +38,61 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
   const [isVerifying, setIsVerifying] = useState(false);
   const [responseFrames, setResponseFrames] = useState<string[]>([]);
   const [isFlashing, setIsFlashing] = useState(false);
+  const [showManualInput, setShowManualInput] = useState(false);
+  const [manualInput, setManualInput] = useState("");
+  const [manualError, setManualError] = useState<string | null>(null);
+
+  const parseManualChallenge = (rawInput: string): AirGapChallenge | null => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return null;
+
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as Partial<AirGapChallenge>;
+        if (
+          parsed.protocol === "DENC-AIRGAP-V1" &&
+          parsed.type === "CHALLENGE" &&
+          typeof parsed.fileName === "string" &&
+          typeof parsed.custodianId === "number"
+        ) {
+          return parsed as AirGapChallenge;
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (lines.some((line) => line.startsWith("DENC1|"))) {
+      const collector = new AirGapFrameCollector<AirGapChallenge>();
+      for (const line of lines) {
+        const progress = collector.addFrame(line);
+        if (progress.completed && progress.payload?.type === "CHALLENGE") {
+          return progress.payload;
+        }
+      }
+    }
+
+    return null;
+  };
+
+  const handleManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setManualError(null);
+    const parsed = parseManualChallenge(manualInput);
+    if (!parsed) {
+      setManualError(
+        "Invalid challenge payload. Paste a DENC-AIRGAP-V1 CHALLENGE JSON or complete DENC1 frame sequence.",
+      );
+      return;
+    }
+    setShowManualInput(false);
+    setManualInput("");
+    handleChallengeScanned(parsed);
+  };
 
   const handleChallengeScanned = (challenge: AirGapChallenge) => {
     setActiveChallenge(challenge);
@@ -152,10 +208,90 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
             </p>
           </div>
 
-          <QrCameraScanner<AirGapChallenge>
-            onCompleted={handleChallengeScanned}
-            targetDescription="Scanning Unlock Challenge..."
-          />
+          {showManualInput ? (
+            <form
+              onSubmit={handleManualSubmit}
+              className={`w-full max-w-[320px] mx-auto rounded-2xl border p-4 space-y-3 ${
+                theme === "dark"
+                  ? "border-slate-800 bg-slate-950/80 text-white"
+                  : "border-slate-300 bg-white text-slate-900 shadow-sm"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="manual-challenge-input"
+                  className={`text-xs font-bold block ${
+                    theme === "dark" ? "text-slate-200" : "text-slate-800"
+                  }`}
+                >
+                  Paste Challenge Payload (JSON or DENC1 Frames)
+                </label>
+                <p
+                  className={`text-[11px] ${
+                    theme === "dark" ? "text-slate-400" : "text-slate-500"
+                  }`}
+                >
+                  Paste the desktop unlock challenge JSON or frame lines to authorize without a
+                  camera.
+                </p>
+                <textarea
+                  id="manual-challenge-input"
+                  rows={5}
+                  value={manualInput}
+                  onChange={(e) => setManualInput(e.target.value)}
+                  placeholder='{"protocol":"DENC-AIRGAP-V1","type":"CHALLENGE",...}'
+                  className={`w-full text-xs font-mono rounded-xl border p-2.5 resize-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                    theme === "dark"
+                      ? "border-slate-700 bg-slate-900 text-white placeholder-slate-500"
+                      : "border-slate-300 bg-slate-50 text-slate-900 placeholder-slate-400"
+                  }`}
+                />
+              </div>
+
+              {manualError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-[11px] font-mono flex items-start gap-2"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{manualError}</span>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualError(null);
+                    setShowManualInput(false);
+                  }}
+                  className={`flex-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                    theme === "dark"
+                      ? "border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300"
+                      : "border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700"
+                  }`}
+                >
+                  Back to Camera
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-bold shadow-md cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                >
+                  Load Challenge
+                </button>
+              </div>
+            </form>
+          ) : (
+            <QrCameraScanner<AirGapChallenge>
+              onCompleted={handleChallengeScanned}
+              targetDescription="Scanning Unlock Challenge..."
+              onManualInput={() => {
+                setManualError(null);
+                setShowManualInput(true);
+              }}
+              manualInputLabel="Paste Challenge Payload Manually"
+            />
+          )}
         </div>
       )}
 
@@ -411,7 +547,7 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
             </p>
           </div>
 
-          <AnimatedQrStream frames={responseFrames} size={280} initialFps={8} />
+          <AnimatedQrStream frames={responseFrames} size={280} />
 
           <button
             type="button"
