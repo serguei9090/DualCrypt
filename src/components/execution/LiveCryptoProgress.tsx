@@ -22,10 +22,10 @@ export const LiveCryptoProgress: React.FC<LiveCryptoProgressProps> = ({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400">
-            <Activity className="h-5 w-5 animate-pulse" />
+            <Activity className="h-5 w-5 animate-pulse" aria-hidden="true" />
           </div>
           <div>
-            <h4 className="text-sm font-bold text-slate-100">{fileName}</h4>
+            <h2 className="text-sm font-bold text-slate-100">{fileName}</h2>
             <span className="font-mono text-xs text-cyan-400">Phase: {progress.phase}</span>
           </div>
         </div>
@@ -35,7 +35,7 @@ export const LiveCryptoProgress: React.FC<LiveCryptoProgressProps> = ({
           onClick={onAbort}
           className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
         >
-          <XCircle className="h-4 w-4" /> Cancel & Zeroize RAM
+          <XCircle className="h-4 w-4" aria-hidden="true" /> Cancel & Zeroize RAM
         </button>
       </div>
 

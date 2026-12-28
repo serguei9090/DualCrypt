@@ -405,13 +405,13 @@ export const BiometricGate: React.FC<BiometricGateProps> = ({
       </div>
 
       {/* Lock Screen Heading & Subtitle */}
-      <h1
+      <h2
         className={`text-[21px] font-bold tracking-tight ${
           theme === "dark" ? "text-white" : "text-slate-900"
         }`}
       >
         DualCrypt Authenticator Locked
-      </h1>
+      </h2>
       <p
         className={`text-[13px] mt-1.5 mb-7 max-w-xs ${
           theme === "dark" ? "text-slate-400" : "text-slate-500"

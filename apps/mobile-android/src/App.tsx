@@ -22,6 +22,7 @@ import { BiometricGate } from "./components/BiometricGate";
 import { DecryptScanner } from "./components/DecryptScanner";
 import { EnrollScanner } from "./components/EnrollScanner";
 import { ResetVaultModal } from "./components/ResetVaultModal";
+import { Tab, TabList, TabPanel, Tabs } from "./components/ui/Tabs";
 import { VaultView } from "./components/VaultView";
 import { clearBiometricKeystoreKey } from "./lib/biometricAuth";
 import {
@@ -150,16 +151,16 @@ export const App: React.FC = () => {
                   : "bg-cyan-600/10 border-cyan-600/30 text-cyan-600 shadow-sm"
               }`}
             >
-              <Smartphone className="w-4 h-4" />
+              <Smartphone className="w-4 h-4" aria-hidden="true" />
             </div>
             <div>
-              <div
+              <h1
                 className={`font-mono text-xs font-bold tracking-wider ${
                   theme === "dark" ? "text-white" : "text-slate-900"
                 }`}
               >
                 DUALCRYPT AUTHENTICATOR
-              </div>
+              </h1>
               <div
                 className={`text-[10px] font-mono ${
                   theme === "dark" ? "text-slate-400" : "text-slate-500"
@@ -175,6 +176,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowAirGapInfo(true)}
+              aria-label="Air-Gap Security & Architecture Info"
               className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                 theme === "dark"
                   ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700"
@@ -182,13 +184,14 @@ export const App: React.FC = () => {
               }`}
               title="Air-Gap Security & Architecture Info"
             >
-              <HelpCircle className="w-3.5 h-3.5" />
+              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
             {/* Theme Switcher */}
             <button
               type="button"
               onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
               className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                 theme === "dark"
                   ? "bg-slate-900 border-slate-800 text-amber-400 hover:text-amber-300"
@@ -197,9 +200,9 @@ export const App: React.FC = () => {
               title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
             >
               {theme === "dark" ? (
-                <Sun className="w-3.5 h-3.5" />
+                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
               ) : (
-                <Moon className="w-3.5 h-3.5" />
+                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
               )}
             </button>
 
@@ -207,6 +210,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={handleLock}
+                aria-label="Lock Authenticator"
                 className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                   theme === "dark"
                     ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
@@ -214,7 +218,7 @@ export const App: React.FC = () => {
                 }`}
                 title="Lock Authenticator"
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -230,7 +234,7 @@ export const App: React.FC = () => {
           description="v0.5.5 • Air-Gapped Enclave"
           headerIcon={
             <div className="p-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 shrink-0">
-              <Info className="w-4 h-4" />
+              <Info className="w-4 h-4" aria-hidden="true" />
             </div>
           }
           contentClassName={`max-w-sm max-h-[90vh] flex flex-col overflow-hidden p-5 ${
@@ -245,42 +249,43 @@ export const App: React.FC = () => {
               : "text-slate-500 hover:text-slate-900"
           }
         >
-          {/* Tab Navigation */}
-          <div className="flex rounded-xl bg-slate-900/80 p-1 border border-slate-800 mt-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => setModalTab("about")}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                modalTab === "about"
-                  ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
+          <Tabs value={modalTab} onValueChange={setModalTab} idPrefix="mobile-info-tabs">
+            {/* Tab Navigation */}
+            <TabList
+              ariaLabel="Authenticator information sections"
+              className="flex rounded-xl bg-slate-900/80 p-1 border border-slate-800 mt-3 shrink-0"
             >
-              About & Support
-            </button>
-            <button
-              type="button"
-              onClick={() => setModalTab("airgap")}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
-                modalTab === "airgap"
-                  ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              Air-Gap Specs
-            </button>
-          </div>
+              <Tab
+                value="about"
+                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                  modalTab === "about"
+                    ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                About & Support
+              </Tab>
+              <Tab
+                value="airgap"
+                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                  modalTab === "airgap"
+                    ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                Air-Gap Specs
+              </Tab>
+            </TabList>
 
-          {/* Scrollable Tab Content */}
-          <div className="my-3 space-y-3 text-xs overflow-y-auto pr-1 flex-1">
-            {modalTab === "about" ? (
-              <>
+            {/* Scrollable Tab Content */}
+            <div className="my-3 text-xs overflow-y-auto pr-1 flex-1">
+              <TabPanel value="about" className="space-y-3 focus:outline-none">
                 {/* Thank you note */}
                 <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/30 space-y-1.5">
                   <div className="font-bold text-cyan-400 flex items-center gap-1.5 text-xs">
-                    <Heart className="w-3.5 h-3.5 fill-cyan-400/20" />
+                    <Heart className="w-3.5 h-3.5 fill-cyan-400/20" aria-hidden="true" />
                     <span>Thank you for using DualCrypt!</span>
-                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
                   </div>
                   <p className="text-[11px] text-slate-300 leading-relaxed">
                     We appreciate your trust in our threshold encryption architecture for
@@ -291,7 +296,7 @@ export const App: React.FC = () => {
                 {/* App Resume / Overview */}
                 <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1.5">
                   <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                    <Shield className="w-3.5 h-3.5 text-cyan-400" />
+                    <Shield className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
                     <span>About DualCrypt Enclave</span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
@@ -315,12 +320,13 @@ export const App: React.FC = () => {
                       href="mailto:serguei@aiopsforge.com?subject=DualCrypt%20Mobile%20Feedback"
                       className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-bold text-[11px] transition-all cursor-pointer"
                     >
-                      <Mail className="w-3 h-3" />
+                      <Mail className="w-3 h-3" aria-hidden="true" />
                       <span>Email Serguei</span>
                     </a>
 
                     <button
                       type="button"
+                      aria-label={copiedEmail ? "Email copied" : "Copy email address"}
                       onClick={() => {
                         navigator.clipboard.writeText("serguei@aiopsforge.com");
                         setCopiedEmail(true);
@@ -330,9 +336,9 @@ export const App: React.FC = () => {
                       title="Copy email"
                     >
                       {copiedEmail ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
                     </button>
                   </div>
@@ -344,15 +350,16 @@ export const App: React.FC = () => {
                     className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 font-semibold text-[11px] border border-slate-700 transition-all cursor-pointer"
                   >
                     <span>GitHub Issues & PRs</span>
-                    <ExternalLink className="w-3 h-3" />
+                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
                   </a>
                 </div>
-              </>
-            ) : (
-              <>
+              </TabPanel>
+
+              <TabPanel value="airgap" className="space-y-3 focus:outline-none">
                 <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
                   <div className="font-bold text-emerald-400 flex items-center gap-1.5">
-                    <span>📡 Zero Network Permissions</span>
+                    <span aria-hidden="true">📡</span>
+                    <span>Zero Network Permissions</span>
                   </div>
                   <p className="text-[11px] text-slate-400">
                     This mobile authenticator requires no Wi-Fi, Bluetooth, or cellular connection.
@@ -362,7 +369,8 @@ export const App: React.FC = () => {
 
                 <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
                   <div className="font-bold text-cyan-400 flex items-center gap-1.5">
-                    <span>📷 Optical Camera-to-Screen Handshake</span>
+                    <span aria-hidden="true">📷</span>
+                    <span>Optical Camera-to-Screen Handshake</span>
                   </div>
                   <p className="text-[11px] text-slate-400">
                     All cryptographic challenges and signed authorizations pass exclusively via
@@ -372,16 +380,17 @@ export const App: React.FC = () => {
 
                 <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1">
                   <div className="font-bold text-purple-400 flex items-center gap-1.5">
-                    <span>🔐 Zero-Knowledge Encrypted Storage</span>
+                    <span aria-hidden="true">🔐</span>
+                    <span>Zero-Knowledge Encrypted Storage</span>
                   </div>
                   <p className="text-[11px] text-slate-400">
                     Keys are encrypted at rest with AES-256-GCM derived via PBKDF2 (100,000 rounds)
                     from your Master PIN.
                   </p>
                 </div>
-              </>
-            )}
-          </div>
+              </TabPanel>
+            </div>
+          </Tabs>
 
           {/* Close Button */}
           <button
@@ -412,13 +421,13 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="space-y-1.5">
-                  <h1
+                  <h2
                     className={`text-lg font-bold ${
                       theme === "dark" ? "text-white" : "text-slate-900"
                     }`}
                   >
                     Vault Decryption Failed
-                  </h1>
+                  </h2>
                   <p
                     className={`text-xs max-w-xs mx-auto leading-relaxed ${
                       theme === "dark" ? "text-slate-400" : "text-slate-600"

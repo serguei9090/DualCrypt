@@ -20,8 +20,8 @@ import {
   exportAuditHistoryJson,
   getAuditHistory,
 } from "../../lib/historyStore";
-import { cn } from "../../lib/utils";
 import { AccessibleDialog } from "../dialogs/AccessibleDialog";
+import { OptionGroup, OptionGroupItem } from "../ui/OptionGroup";
 
 export const AuditHistoryView: React.FC = () => {
   const [events, setEvents] = useState<AuditEvent[]>(() => getAuditHistory());
@@ -86,16 +86,16 @@ export const AuditHistoryView: React.FC = () => {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0">
-              <History className="h-6 w-6 text-amber-400" />
+              <History className="h-6 w-6 text-amber-400" aria-hidden="true" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-100 flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-bold text-slate-100 flex items-center gap-2 flex-wrap">
                 <span>Operational Audit & Activity Ledger</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-950/80 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300">
-                  <ShieldCheck className="h-2.5 w-2.5 text-amber-400" />
+                  <ShieldCheck className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
                   Tamper-Resistant Log
                 </span>
-              </h3>
+              </h2>
               <p className="text-xs text-slate-400">
                 High-level operational timeline of cryptographic split-lock encryptions and
                 multi-custodian decryptions.
@@ -183,9 +183,13 @@ export const AuditHistoryView: React.FC = () => {
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 backdrop-blur-md flex flex-col sm:flex-row items-center justify-between gap-3">
         {/* Search */}
         <div className="relative w-full sm:w-80">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search
+            className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+            aria-hidden="true"
+          />
           <input
             type="text"
+            aria-label="Search audit history"
             placeholder="Search filename, author, cipher..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -194,46 +198,39 @@ export const AuditHistoryView: React.FC = () => {
         </div>
 
         {/* Filter Pills */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={() => setFilterAction("all")}
-            className={cn(
-              "flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
-              filterAction === "all"
-                ? "bg-slate-800 text-slate-100 shadow-sm border border-slate-700"
-                : "text-slate-400 hover:text-slate-200 border border-transparent",
-            )}
+        <OptionGroup
+          value={filterAction}
+          onValueChange={setFilterAction}
+          ariaLabel="Filter audit history by action"
+          className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 w-full sm:w-auto"
+        >
+          <OptionGroupItem
+            value="all"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            activeClassName="bg-slate-800 text-slate-100 shadow-sm border border-slate-700"
+            inactiveClassName="text-slate-400 hover:text-slate-200 border border-transparent"
           >
-            All ({events.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterAction("encrypt")}
-            className={cn(
-              "flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
-              filterAction === "encrypt"
-                ? "bg-cyan-600 text-white shadow-sm border border-cyan-500/40"
-                : "text-slate-400 hover:text-slate-200 border border-transparent",
-            )}
+            <span>All ({events.length})</span>
+          </OptionGroupItem>
+          <OptionGroupItem
+            value="encrypt"
+            className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            activeClassName="bg-cyan-600 text-white shadow-sm border border-cyan-500/40"
+            inactiveClassName="text-slate-400 hover:text-slate-200 border border-transparent"
           >
-            <Lock className="w-3 h-3 text-cyan-300" />
+            <Lock className="w-3 h-3 text-cyan-300" aria-hidden="true" />
             <span>Encrypted ({stats.encCount})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterAction("decrypt")}
-            className={cn(
-              "flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-emerald-500 focus-visible:outline-none",
-              filterAction === "decrypt"
-                ? "bg-emerald-600 text-white shadow-sm border border-emerald-500/40"
-                : "text-slate-400 hover:text-slate-200 border border-transparent",
-            )}
+          </OptionGroupItem>
+          <OptionGroupItem
+            value="decrypt"
+            className="flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-emerald-500 focus-visible:outline-none"
+            activeClassName="bg-emerald-600 text-white shadow-sm border border-emerald-500/40"
+            inactiveClassName="text-slate-400 hover:text-slate-200 border border-transparent"
           >
-            <Unlock className="w-3 h-3 text-emerald-300" />
+            <Unlock className="w-3 h-3 text-emerald-300" aria-hidden="true" />
             <span>Decrypted ({stats.decCount})</span>
-          </button>
-        </div>
+          </OptionGroupItem>
+        </OptionGroup>
       </div>
 
       {/* Events Table / List */}
@@ -253,16 +250,38 @@ export const AuditHistoryView: React.FC = () => {
         </div>
       ) : (
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 overflow-hidden backdrop-blur-md shadow-sm">
-          <div className="overflow-x-auto">
+          {/* biome-ignore lint/a11y/useSemanticElements: Explicit role="region" required on scrollable table wrapper */}
+          <div
+            className="overflow-x-auto focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable table region requires keyboard focusability (WCAG 2.1.1)
+            tabIndex={0}
+            role="region"
+            aria-label="Audit history table"
+          >
             <table className="w-full text-left text-xs border-collapse">
+              <caption className="sr-only">
+                Operational audit and activity ledger of encryption and decryption events
+              </caption>
               <thead>
                 <tr className="bg-slate-950/80 border-b border-slate-800 text-slate-400 font-semibold text-[11px] uppercase tracking-wider">
-                  <th className="py-3.5 px-4">Action</th>
-                  <th className="py-3.5 px-4">File Name & Size</th>
-                  <th className="py-3.5 px-4">Custodians & Quorum</th>
-                  <th className="py-3.5 px-4">Cipher Engine</th>
-                  <th className="py-3.5 px-4">Author Verification</th>
-                  <th className="py-3.5 px-4 text-right">Timestamp</th>
+                  <th scope="col" className="py-3.5 px-4">
+                    Action
+                  </th>
+                  <th scope="col" className="py-3.5 px-4">
+                    File Name & Size
+                  </th>
+                  <th scope="col" className="py-3.5 px-4">
+                    Custodians & Quorum
+                  </th>
+                  <th scope="col" className="py-3.5 px-4">
+                    Cipher Engine
+                  </th>
+                  <th scope="col" className="py-3.5 px-4">
+                    Author Verification
+                  </th>
+                  <th scope="col" className="py-3.5 px-4 text-right">
+                    Timestamp
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80 font-mono">
@@ -370,21 +389,21 @@ export const AuditHistoryView: React.FC = () => {
       {/* Theoretical & Security Guarantees */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Tamper-Resistant Local Ledger</h4>
+          <h3 className="text-xs font-semibold text-slate-200">Tamper-Resistant Local Ledger</h3>
           <p className="text-[11px] text-slate-400 leading-relaxed">
             Operations are recorded with high-precision timestamps, quorum parameters, cipher
             suites, and cryptographic author signatures.
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Zero-Knowledge Logging</h4>
+          <h3 className="text-xs font-semibold text-slate-200">Zero-Knowledge Logging</h3>
           <p className="text-[11px] text-slate-400 leading-relaxed">
             Audit entries track container structures and compliance classifications without ever
             storing raw keys, passphrases, or Shamir share data.
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Compliance & Provenance</h4>
+          <h3 className="text-xs font-semibold text-slate-200">Compliance & Provenance</h3>
           <p className="text-[11px] text-slate-400 leading-relaxed">
             Exportable CSV and JSON audit trails provide verifiable provenance for enterprise
             governance, SOC 2 compliance, and dual-custody verification.

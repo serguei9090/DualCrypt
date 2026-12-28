@@ -37,6 +37,7 @@ import {
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
 import type { AuthType } from "../../types/container";
+import { OptionGroup, OptionGroupItem } from "../ui/OptionGroup";
 
 export type AuthMethod = AuthType;
 
@@ -622,6 +623,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
             {mode === "encrypt_setup" && !isVerified ? (
               <input
                 type="text"
+                aria-label={`Custodian ${custodianId} label`}
                 value={currentLabel}
                 onChange={(e) => {
                   setCurrentLabel(e.target.value);
@@ -634,9 +636,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 className="bg-transparent font-semibold text-sm text-slate-100 focus:outline-none focus:underline"
               />
             ) : (
-              <h4 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-slate-100">
                 {mode === "encrypt_setup" ? currentLabel : label}
-              </h4>
+              </h3>
             )}
             <span className="text-[11px] text-slate-400 font-mono">
               Custodian Quadrant #{custodianId}
@@ -694,56 +696,49 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
             <>
               {/* 4-Way Method Selector for setup mode */}
               {mode === "encrypt_setup" && (
-                <div className="grid grid-cols-4 rounded-xl bg-slate-950/80 p-1 border border-slate-800 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMethod("passphrase")}
-                    className={cn(
-                      "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
-                      selectedMethod === "passphrase"
-                        ? "bg-slate-800 text-cyan-400 font-semibold shadow-sm"
-                        : "text-slate-400 hover:text-slate-200",
-                    )}
+                <OptionGroup
+                  value={selectedMethod}
+                  onValueChange={(nextMethod) => handleSelectMethod(nextMethod as AuthMethod)}
+                  ariaLabel={`Custodian ${custodianId} authentication method`}
+                  className="grid grid-cols-4 rounded-xl bg-slate-950/80 p-1 border border-slate-800 gap-1"
+                >
+                  <OptionGroupItem
+                    value="passphrase"
+                    className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                    activeClassName="bg-slate-800 text-cyan-400 font-semibold shadow-sm"
+                    inactiveClassName="text-slate-400 hover:text-slate-200"
                   >
-                    <KeyRound className="h-3.5 w-3.5" /> Pass
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMethod("keyfile")}
-                    className={cn(
-                      "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
-                      selectedMethod === "keyfile"
-                        ? "bg-slate-800 text-cyan-400 font-semibold shadow-sm"
-                        : "text-slate-400 hover:text-slate-200",
-                    )}
+                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Pass</span>
+                  </OptionGroupItem>
+                  <OptionGroupItem
+                    value="keyfile"
+                    className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                    activeClassName="bg-slate-800 text-cyan-400 font-semibold shadow-sm"
+                    inactiveClassName="text-slate-400 hover:text-slate-200"
                   >
-                    <FileKey className="h-3.5 w-3.5" /> Key File
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMethod("yubikey")}
-                    className={cn(
-                      "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
-                      selectedMethod === "yubikey"
-                        ? "bg-slate-800 text-amber-400 font-semibold shadow-sm border border-amber-500/30"
-                        : "text-slate-400 hover:text-slate-200",
-                    )}
+                    <FileKey className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Key File</span>
+                  </OptionGroupItem>
+                  <OptionGroupItem
+                    value="yubikey"
+                    className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                    activeClassName="bg-slate-800 text-amber-400 font-semibold shadow-sm border border-amber-500/30"
+                    inactiveClassName="text-slate-400 hover:text-slate-200"
                   >
-                    <Cpu className="h-3.5 w-3.5" /> YubiKey
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMethod("pqc")}
-                    className={cn(
-                      "flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none",
-                      selectedMethod === "pqc"
-                        ? "bg-purple-950/80 text-purple-300 font-semibold shadow-sm border border-purple-500/40"
-                        : "text-slate-400 hover:text-slate-200",
-                    )}
+                    <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>YubiKey</span>
+                  </OptionGroupItem>
+                  <OptionGroupItem
+                    value="pqc"
+                    className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                    activeClassName="bg-purple-950/80 text-purple-300 font-semibold shadow-sm border border-purple-500/40"
+                    inactiveClassName="text-slate-400 hover:text-slate-200"
                   >
-                    <Atom className="h-3.5 w-3.5" /> PQC KEM
-                  </button>
-                </div>
+                    <Atom className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>PQC KEM</span>
+                  </OptionGroupItem>
+                </OptionGroup>
               )}
 
               {/* 1. Passphrase Input */}
@@ -1142,39 +1137,37 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                   {mode === "encrypt_setup" ? (
                     <div className="space-y-3">
                       {/* Sub-selector for Auto vs Existing */}
-                      <div className="grid grid-cols-2 rounded-lg bg-slate-950 p-0.5 border border-purple-900/60 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPqcMode("auto");
-                            setPqcError(null);
+                      <OptionGroup
+                        value={pqcMode}
+                        onValueChange={(nextMode) => {
+                          setPqcMode(nextMode);
+                          setPqcError(null);
+                          if (nextMode === "auto") {
                             onUpdateSetup?.({ label: currentLabel, authType: "pqc" });
-                          }}
-                          className={cn(
-                            "py-1 rounded-md font-medium transition-colors text-center cursor-pointer",
-                            pqcMode === "auto"
-                              ? "bg-purple-900/60 text-purple-200 shadow-sm"
-                              : "text-slate-400 hover:text-slate-200",
-                          )}
+                          }
+                        }}
+                        ariaLabel={`Custodian ${custodianId} post-quantum key mode`}
+                        className="grid grid-cols-2 rounded-lg bg-slate-950 p-0.5 border border-purple-900/60 text-[11px]"
+                      >
+                        <OptionGroupItem
+                          value="auto"
+                          className="inline-flex items-center justify-center gap-1 py-1 rounded-md font-medium transition-colors text-center cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none"
+                          activeClassName="bg-purple-900/60 text-purple-200 shadow-sm"
+                          inactiveClassName="text-slate-400 hover:text-slate-200"
                         >
-                          ⚡ Auto-Generate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPqcMode("existing");
-                            setPqcError(null);
-                          }}
-                          className={cn(
-                            "py-1 rounded-md font-medium transition-colors text-center cursor-pointer",
-                            pqcMode === "existing"
-                              ? "bg-purple-900/60 text-purple-200 shadow-sm"
-                              : "text-slate-400 hover:text-slate-200",
-                          )}
+                          <span aria-hidden="true">⚡</span>
+                          <span>Auto-Generate</span>
+                        </OptionGroupItem>
+                        <OptionGroupItem
+                          value="existing"
+                          className="inline-flex items-center justify-center gap-1 py-1 rounded-md font-medium transition-colors text-center cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none"
+                          activeClassName="bg-purple-900/60 text-purple-200 shadow-sm"
+                          inactiveClassName="text-slate-400 hover:text-slate-200"
                         >
-                          📂 Use Recipient Key
-                        </button>
-                      </div>
+                          <span aria-hidden="true">📂</span>
+                          <span>Use Recipient Key</span>
+                        </OptionGroupItem>
+                      </OptionGroup>
 
                       {pqcMode === "auto" ? (
                         <div className="rounded-xl border border-purple-500/30 bg-purple-950/20 p-3.5 text-center space-y-2">

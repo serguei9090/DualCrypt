@@ -18,6 +18,7 @@ import {
   stopLocalWebServer,
   type WebServerStatus,
 } from "../../../lib/tauri";
+import { OptionGroup, OptionGroupItem } from "../../ui/OptionGroup";
 
 export const WebServerPanel: React.FC = () => {
   const { supportsLocalServer } = useRuntimeCapabilities();
@@ -209,59 +210,61 @@ export const WebServerPanel: React.FC = () => {
 
       {/* Network Interface Mode Selector */}
       <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-5">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+        <h4
+          id="network-mode-heading"
+          className="text-xs font-bold uppercase tracking-wider text-slate-300"
+        >
           Network Binding & Access Mode
         </h4>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setNetworkMode("localhost");
-              setCustomHost("127.0.0.1");
-            }}
-            disabled={controlsDisabled}
-            className={`p-4 rounded-xl border text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-              networkMode === "localhost"
-                ? "bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
-                : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
-            }`}
+        <OptionGroup
+          value={networkMode}
+          onValueChange={(nextMode) => {
+            setNetworkMode(nextMode);
+            setCustomHost(nextMode === "public" ? "0.0.0.0" : "127.0.0.1");
+          }}
+          ariaLabelledBy="network-mode-heading"
+          disabled={controlsDisabled}
+          className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+        >
+          <OptionGroupItem
+            value="localhost"
+            indicator="badge"
+            indicatorClassName="mt-2 text-cyan-300"
+            className="p-4 rounded-xl border text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+            activeClassName="bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
+            inactiveClassName="bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
           >
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-bold flex items-center gap-1.5 text-cyan-400">
-                <Lock className="h-3.5 w-3.5" /> Localhost Only
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" /> Localhost Only
               </span>
               <span className="text-[10px] font-mono text-slate-400">127.0.0.1</span>
             </div>
             <p className="text-[11px] text-slate-400">
               Only accessible from this local computer. Safest zero-trust configuration.
             </p>
-          </button>
+          </OptionGroupItem>
 
-          <button
-            type="button"
-            onClick={() => {
-              setNetworkMode("public");
-              setCustomHost("0.0.0.0");
-            }}
-            disabled={controlsDisabled}
-            className={`p-4 rounded-xl border text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:outline-none ${
-              networkMode === "public"
-                ? "bg-slate-800/90 border-amber-500 text-slate-100 shadow-md shadow-amber-500/10"
-                : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
-            }`}
+          <OptionGroupItem
+            value="public"
+            indicator="badge"
+            indicatorClassName="mt-2 text-amber-300"
+            className="p-4 rounded-xl border text-left transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:outline-none"
+            activeClassName="bg-slate-800/90 border-amber-500 text-slate-100 shadow-md shadow-amber-500/10"
+            inactiveClassName="bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
           >
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-xs font-bold flex items-center gap-1.5 text-amber-400">
-                <Globe className="h-3.5 w-3.5" /> LAN / Public Network
+                <Globe className="h-3.5 w-3.5" aria-hidden="true" /> LAN / Public Network
               </span>
               <span className="text-[10px] font-mono text-slate-400">0.0.0.0</span>
             </div>
             <p className="text-[11px] text-slate-400">
               Exposes server to other devices on your local Wi-Fi or LAN subnet.
             </p>
-          </button>
-        </div>
+          </OptionGroupItem>
+        </OptionGroup>
 
         {/* Port & Host Configuration */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">

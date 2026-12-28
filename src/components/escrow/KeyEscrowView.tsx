@@ -32,6 +32,7 @@ import {
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
 import { AccessibleDialog } from "../dialogs/AccessibleDialog";
+import { OptionGroup, OptionGroupItem } from "../ui/OptionGroup";
 
 export const KeyEscrowView: React.FC = () => {
   const capabilities = useRuntimeCapabilities();
@@ -375,16 +376,16 @@ export const KeyEscrowView: React.FC = () => {
       <div className="rounded-2xl border border-amber-500/30 bg-slate-900/60 p-6 backdrop-blur-md space-y-2">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
-            <Atom className="h-6 w-6 text-purple-400" />
+            <Atom className="h-6 w-6 text-purple-400" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
+            <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
               <span>Enterprise Key Escrow & Post-Quantum Vault</span>
               <span className="inline-flex items-center gap-1 rounded-full bg-purple-950/80 border border-purple-500/30 px-2 py-0.5 text-[10px] font-mono text-purple-300">
-                <Sparkles className="h-2.5 w-2.5 text-purple-400" />
+                <Sparkles className="h-2.5 w-2.5 text-purple-400" aria-hidden="true" />
                 FIPS 203
               </span>
-            </h3>
+            </h2>
             <p className="text-xs text-slate-400">
               Generate standalone quantum-safe keypairs, distribute shareable public keys
               (`.pqc.pub`), and verify key tokens offline.
@@ -398,13 +399,13 @@ export const KeyEscrowView: React.FC = () => {
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4 backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-purple-400" />
-              <h4 className="text-sm font-bold text-slate-100">
+              <Sparkles className="h-4 w-4 text-purple-400" aria-hidden="true" />
+              <h3 className="text-sm font-bold text-slate-100">
                 1.{" "}
                 {keyAlgo === "ml-dsa"
                   ? "Post-Quantum Digital Signing Keypair"
                   : "Post-Quantum Keypair Generator"}
-              </h4>
+              </h3>
             </div>
             <span className="text-[10px] font-mono text-purple-400 bg-purple-950/60 border border-purple-800/40 px-2 py-0.5 rounded-md">
               {keyAlgo === "ml-dsa" ? "NIST FIPS 204 ML-DSA-65" : "NIST FIPS 203 ML-KEM-768"}
@@ -412,40 +413,34 @@ export const KeyEscrowView: React.FC = () => {
           </div>
 
           {/* Algorithm Mode Switcher */}
-          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-950 border border-slate-800">
-            <button
-              type="button"
-              onClick={() => {
-                setKeyAlgo("ml-kem");
-                setGeneratedKeypair(null);
-              }}
-              className={cn(
-                "py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none",
-                keyAlgo === "ml-kem"
-                  ? "bg-purple-600 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200",
-              )}
+          <OptionGroup
+            value={keyAlgo}
+            onValueChange={(nextAlgo) => {
+              setKeyAlgo(nextAlgo);
+              setGeneratedKeypair(null);
+            }}
+            ariaLabel="Post-quantum key algorithm"
+            className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-950 border border-slate-800"
+          >
+            <OptionGroupItem
+              value="ml-kem"
+              className="py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none"
+              activeClassName="bg-purple-600 text-white shadow-sm"
+              inactiveClassName="text-slate-400 hover:text-slate-200"
             >
-              <Atom className="h-3.5 w-3.5" />
+              <Atom className="h-3.5 w-3.5" aria-hidden="true" />
               <span>ML-KEM-768 (Encryption)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setKeyAlgo("ml-dsa");
-                setGeneratedKeypair(null);
-              }}
-              className={cn(
-                "py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none",
-                keyAlgo === "ml-dsa"
-                  ? "bg-indigo-600 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200",
-              )}
+            </OptionGroupItem>
+            <OptionGroupItem
+              value="ml-dsa"
+              className="py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+              activeClassName="bg-indigo-600 text-white shadow-sm"
+              inactiveClassName="text-slate-400 hover:text-slate-200"
             >
-              <ShieldCheck className="h-3.5 w-3.5" />
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>ML-DSA-65 (Signing)</span>
-            </button>
-          </div>
+            </OptionGroupItem>
+          </OptionGroup>
 
           <p className="text-xs text-slate-400">
             {keyAlgo === "ml-dsa"
@@ -634,10 +629,10 @@ export const KeyEscrowView: React.FC = () => {
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4 backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <div className="flex items-center gap-2">
-              <FileCheck className="h-4 w-4 text-cyan-400" />
-              <h4 className="text-sm font-bold text-slate-100">
+              <FileCheck className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+              <h3 className="text-sm font-bold text-slate-100">
                 2. Key Token Inspector & PIN Verifier
-              </h4>
+              </h3>
             </div>
             <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded-md">
               Offline Verification
@@ -873,14 +868,14 @@ export const KeyEscrowView: React.FC = () => {
       {/* 3. Theoretical & Security Guarantees */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Zero Trust Guarantee</h4>
+          <h3 className="text-xs font-semibold text-slate-200">Zero Trust Guarantee</h3>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Any party with fewer than \(k\) shares has zero mathematical knowledge of the key, even
+            Any party with fewer than k shares has zero mathematical knowledge of the key, even
             against quantum adversaries.
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Memory Hygiene</h4>
+          <h3 className="text-xs font-semibold text-slate-200">Memory Hygiene</h3>
           <p className="text-[11px] text-slate-400 leading-relaxed">
             Reconstructed keys and shares implement{" "}
             <code className="text-cyan-400 font-mono">ZeroizeOnDrop</code> and are immediately
@@ -888,7 +883,7 @@ export const KeyEscrowView: React.FC = () => {
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Tamper Evident</h4>
+          <h3 className="text-xs font-semibold text-slate-200">Tamper Evident</h3>
           <p className="text-[11px] text-slate-400 leading-relaxed">
             Authenticated STREAM cipher with per-chunk MAC tags prevents any byte manipulation or
             chunk reordering.

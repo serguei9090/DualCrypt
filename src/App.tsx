@@ -29,6 +29,8 @@ import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
+import { OptionGroup, OptionGroupItem } from "./components/ui/OptionGroup";
+import { TabPanel, Tabs } from "./components/ui/Tabs";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
@@ -594,81 +596,97 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#080b13] text-slate-100 cyber-grid flex flex-col font-sans">
-      <Header activeTab={activeTab} onTabChange={handleTabChange} disabled={job.isRunning} />
-      <TabNav
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        unsavedEncryptSharesCount={unsavedEncryptSharesCount}
-        disabled={job.isRunning}
-      />
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:border focus:border-cyan-400 focus:bg-slate-950 focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-cyan-200 focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-cyan-400"
+      >
+        Skip to main content
+      </a>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
-        {/* Browser WebAssembly Runtime Notice Strip */}
-        {!capabilities.isDesktop &&
-          (capabilities.wasmStatus === "error" ? (
-            <div className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5 text-xs text-rose-200">
-                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
-                <span>
-                  <span className="font-semibold text-rose-300">
-                    WebAssembly Crypto Core Failed to Initialize:
-                  </span>{" "}
-                  {capabilities.wasmError ||
-                    "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
-                </span>
+      <Header activeTab={activeTab} onTabChange={handleTabChange} disabled={job.isRunning} />
+
+      <Tabs
+        value={activeTab}
+        onValueChange={handleTabChange}
+        idPrefix="primary-tabs"
+        fallbackTabbableValue={activeTab === "settings" ? "encrypt" : undefined}
+      >
+        <TabNav
+          activeTab={activeTab}
+          unsavedEncryptSharesCount={unsavedEncryptSharesCount}
+          disabled={job.isRunning}
+        />
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6 focus:outline-none"
+        >
+          {/* Browser WebAssembly Runtime Notice Strip */}
+          {!capabilities.isDesktop &&
+            (capabilities.wasmStatus === "error" ? (
+              <div className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" aria-hidden="true" />
+                  <span>
+                    <span className="font-semibold text-rose-300">
+                      WebAssembly Crypto Core Failed to Initialize:
+                    </span>{" "}
+                    {capabilities.wasmError ||
+                      "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
+                  </span>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
-              <p className="text-[11px] text-slate-300 truncate">
-                <span className="font-semibold text-cyan-300">Browser WebAssembly Mode:</span> Local
-                Argon2id, XChaCha20, and post-quantum crypto active. OS memory locking, SMTP relay,
-                and local server require the Desktop App.
-              </p>
+            ) : (
+              <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
+                <p className="text-[11px] text-slate-300 truncate">
+                  <span className="font-semibold text-cyan-300">Browser WebAssembly Mode:</span>{" "}
+                  Local Argon2id, XChaCha20, and post-quantum crypto active. OS memory locking, SMTP
+                  relay, and local server require the Desktop App.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("settings")}
+                  className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  Learn more
+                </button>
+              </div>
+            ))}
+
+          {/* Error Alert */}
+          {showErrorBanner && (
+            <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
+              <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" aria-hidden="true" />
+              <div className="flex-1 font-mono">{job.error}</div>
               <button
                 type="button"
-                onClick={() => setActiveTab("settings")}
-                className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer"
+                onClick={() => {
+                  job.setError(null);
+                  setErrorTab(null);
+                }}
+                className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
               >
-                Learn more
+                Dismiss
               </button>
             </div>
-          ))}
+          )}
 
-        {/* Error Alert */}
-        {showErrorBanner && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
-            <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
-            <div className="flex-1 font-mono">{job.error}</div>
-            <button
-              type="button"
-              onClick={() => {
-                job.setError(null);
-                setErrorTab(null);
+          {/* Live Streaming Execution */}
+          {job.isRunning && job.progress && (
+            <LiveCryptoProgress
+              progress={job.progress}
+              fileName={activeJobFileName}
+              onAbort={async () => {
+                await job.abortActiveJob();
+                setActiveJobTab(null);
               }}
-              className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+            />
+          )}
 
-        {/* Live Streaming Execution */}
-        {job.isRunning && job.progress && (
-          <LiveCryptoProgress
-            progress={job.progress}
-            fileName={activeJobFileName}
-            onAbort={async () => {
-              await job.abortActiveJob();
-              setActiveJobTab(null);
-            }}
-          />
-        )}
-
-        {!job.isRunning && (
-          <>
-            {/* 1. ENCRYPT TAB */}
-            {activeTab === "encrypt" &&
+          {/* 1. ENCRYPT TAB */}
+          <TabPanel value="encrypt" className="focus:outline-none">
+            {!job.isRunning &&
               (encryptCompletionData ? (
                 <>
                   <CompleteDialog
@@ -725,9 +743,9 @@ export const App: React.FC = () => {
 
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                          <h2 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                             Custodian Credentials Configuration ({encryptQuorum.totalN} Quadrants)
-                          </h3>
+                          </h2>
                           <span className="text-xs text-slate-500 font-mono">
                             Assign passphrases or key files per party
                           </span>
@@ -752,7 +770,7 @@ export const App: React.FC = () => {
                               className="h-4 w-4 rounded accent-cyan-500 cursor-pointer"
                             />
                             <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                              <Tag className="h-4 w-4 text-cyan-400" />
+                              <Tag className="h-4 w-4 text-cyan-400" aria-hidden="true" />
                               <span>Embed Governance & Compliance Manifest (Optional)</span>
                             </span>
                           </label>
@@ -765,57 +783,68 @@ export const App: React.FC = () => {
                           <div className="space-y-3 pt-2 border-t border-slate-800 animate-in fade-in">
                             {/* Classification Selector */}
                             <div className="space-y-1.5">
-                              <span className="block text-[11px] font-medium text-slate-300">
+                              <span
+                                id="manifest-classification-label"
+                                className="block text-[11px] font-medium text-slate-300"
+                              >
                                 Security Classification Level
                               </span>
-                              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                              <OptionGroup
+                                value={manifestClassification}
+                                onValueChange={setManifestClassification}
+                                ariaLabelledBy="manifest-classification-label"
+                                className="grid grid-cols-2 sm:grid-cols-5 gap-2"
+                              >
                                 {[
                                   {
                                     id: "TOP_SECRET",
-                                    label: "Top Secret 🔴",
+                                    label: "Top Secret",
+                                    emoji: "🔴",
                                     border: "hover:border-rose-500",
                                     active: "bg-rose-500/20 text-rose-400 border-rose-500/50",
                                   },
                                   {
                                     id: "CONFIDENTIAL",
-                                    label: "Confidential 🟠",
+                                    label: "Confidential",
+                                    emoji: "🟠",
                                     border: "hover:border-amber-500",
                                     active: "bg-amber-500/20 text-amber-400 border-amber-500/50",
                                   },
                                   {
                                     id: "INTERNAL",
-                                    label: "Internal 🔵",
+                                    label: "Internal",
+                                    emoji: "🔵",
                                     border: "hover:border-blue-500",
                                     active: "bg-blue-500/20 text-blue-400 border-blue-500/50",
                                   },
                                   {
                                     id: "RESTRICTED",
-                                    label: "Restricted 🟣",
+                                    label: "Restricted",
+                                    emoji: "🟣",
                                     border: "hover:border-purple-500",
                                     active: "bg-purple-500/20 text-purple-400 border-purple-500/50",
                                   },
                                   {
                                     id: "GENERAL",
-                                    label: "General 🟢",
+                                    label: "General",
+                                    emoji: "🟢",
                                     border: "hover:border-emerald-500",
                                     active:
                                       "bg-emerald-500/20 text-emerald-400 border-emerald-500/50",
                                   },
                                 ].map((lvl) => (
-                                  <button
+                                  <OptionGroupItem
                                     key={lvl.id}
-                                    type="button"
-                                    onClick={() => setManifestClassification(lvl.id)}
-                                    className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold font-mono border transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                                      manifestClassification === lvl.id
-                                        ? lvl.active
-                                        : `bg-slate-950 text-slate-400 border-slate-800 ${lvl.border}`
-                                    }`}
+                                    value={lvl.id}
+                                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold font-mono border transition-all cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                                    activeClassName={lvl.active}
+                                    inactiveClassName={`bg-slate-950 text-slate-400 border-slate-800 ${lvl.border}`}
                                   >
-                                    {lvl.label}
-                                  </button>
+                                    <span>{lvl.label}</span>
+                                    <span aria-hidden="true">{lvl.emoji}</span>
+                                  </OptionGroupItem>
                                 ))}
-                              </div>
+                              </OptionGroup>
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -824,7 +853,7 @@ export const App: React.FC = () => {
                                   htmlFor="manifest-purpose-input"
                                   className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
                                 >
-                                  <FileText className="w-3 h-3 text-slate-400" />
+                                  <FileText className="w-3 h-3 text-slate-400" aria-hidden="true" />
                                   <span>Purpose / Scope Summary</span>
                                 </label>
                                 <input
@@ -842,7 +871,10 @@ export const App: React.FC = () => {
                                   htmlFor="manifest-org-input"
                                   className="text-[11px] font-medium text-slate-300 flex items-center gap-1"
                                 >
-                                  <Building2 className="w-3 h-3 text-slate-400" />
+                                  <Building2
+                                    className="w-3 h-3 text-slate-400"
+                                    aria-hidden="true"
+                                  />
                                   <span>Issuing Organization / Dept</span>
                                 </label>
                                 <input
@@ -870,7 +902,7 @@ export const App: React.FC = () => {
                               className="h-4 w-4 rounded accent-indigo-600 cursor-pointer"
                             />
                             <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                              <ShieldCheck className="h-4 w-4 text-indigo-400" />
+                              <ShieldCheck className="h-4 w-4 text-indigo-400" aria-hidden="true" />
                               <span>Digitally Sign Container (NIST FIPS 204 ML-DSA-65)</span>
                             </span>
                           </label>
@@ -907,15 +939,21 @@ export const App: React.FC = () => {
                                   className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
                                 >
                                   <RefreshCw
+                                    aria-hidden="true"
                                     className={cn(
                                       "h-3.5 w-3.5",
                                       isGeneratingAuthorKey && "animate-spin",
                                     )}
                                   />
                                   <span>
-                                    {isGeneratingAuthorKey
-                                      ? "Generating Key..."
-                                      : "⚡ Generate 1-Click Signing Key"}
+                                    {isGeneratingAuthorKey ? (
+                                      "Generating Key..."
+                                    ) : (
+                                      <>
+                                        <span aria-hidden="true">⚡ </span>
+                                        Generate 1-Click Signing Key
+                                      </>
+                                    )}
                                   </span>
                                 </button>
                               </div>
@@ -923,14 +961,18 @@ export const App: React.FC = () => {
 
                             <div className="space-y-1">
                               <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                                <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
+                                <label htmlFor="author-signing-key-input">
+                                  ML-DSA-65 Private Signing Key (Base64 Seed)
+                                </label>
                                 {authorSigningKeyBase64 && (
                                   <span className="text-emerald-400 flex items-center gap-1">
-                                    <ShieldCheck className="h-3 w-3" /> Key Loaded
+                                    <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Key
+                                    Loaded
                                   </span>
                                 )}
                               </div>
                               <input
+                                id="author-signing-key-input"
                                 type="password"
                                 value={authorSigningKeyBase64}
                                 onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
@@ -948,7 +990,7 @@ export const App: React.FC = () => {
                           onClick={handleStartEncryption}
                           className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                         >
-                          <Lock className="h-4 w-4" />
+                          <Lock className="h-4 w-4" aria-hidden="true" />
                           <span>Start Zero-Trust Dual-Control Encryption</span>
                         </button>
                       </div>
@@ -956,9 +998,11 @@ export const App: React.FC = () => {
                   )}
                 </div>
               ))}
+          </TabPanel>
 
-            {/* 2. DECRYPT TAB */}
-            {activeTab === "decrypt" &&
+          {/* 2. DECRYPT TAB */}
+          <TabPanel value="decrypt" className="focus:outline-none">
+            {!job.isRunning &&
               (decryptCompletionData ? (
                 <CompleteDialog
                   title={decryptCompletionData.title}
@@ -994,9 +1038,9 @@ export const App: React.FC = () => {
 
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                          <h2 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                             Custodian Quorum Authorization
-                          </h3>
+                          </h2>
                           <span className="text-xs text-slate-400 font-mono">
                             Submit {decryptQuorum.thresholdK} of {decryptQuorum.totalN} credentials
                             to unlock
@@ -1051,7 +1095,7 @@ export const App: React.FC = () => {
                           onClick={handleStartDecryption}
                           className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
                         >
-                          <Unlock className="h-4 w-4" />
+                          <Unlock className="h-4 w-4" aria-hidden="true" />
                           <span>Reconstruct Key & Decrypt File</span>
                         </button>
                       </div>
@@ -1059,18 +1103,22 @@ export const App: React.FC = () => {
                   )}
                 </div>
               ))}
+          </TabPanel>
 
-            {/* 3. KEY TOOLS & ESCROW TAB */}
-            {activeTab === "keytools" && <KeyEscrowView />}
+          {/* 3. KEY TOOLS & ESCROW TAB */}
+          <TabPanel value="keytools" className="focus:outline-none">
+            {!job.isRunning && <KeyEscrowView />}
+          </TabPanel>
 
-            {/* 4. ACTIVITY & AUDIT HISTORY TAB */}
-            {activeTab === "history" && <AuditHistoryView />}
+          {/* 4. ACTIVITY & AUDIT HISTORY TAB */}
+          <TabPanel value="history" className="focus:outline-none">
+            {!job.isRunning && <AuditHistoryView />}
+          </TabPanel>
 
-            {/* 5. SETTINGS & EMAIL DISPATCH TAB */}
-            {activeTab === "settings" && <SettingsTab />}
-          </>
-        )}
-      </main>
+          {/* 5. SETTINGS & EMAIL DISPATCH TAB */}
+          {!job.isRunning && activeTab === "settings" && <SettingsTab />}
+        </main>
+      </Tabs>
     </div>
   );
 };
