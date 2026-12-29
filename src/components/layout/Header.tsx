@@ -13,13 +13,13 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled = false }) => {
   const capabilities = useRuntimeCapabilities();
   return (
-    <header className="border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md px-6 py-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.25)]">
+    <header className="border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md px-4 sm:px-6 py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.25)]">
             <Shield className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold tracking-tight text-slate-100">
                 Dual<span className="text-cyan-400">Crypt</span>
@@ -34,7 +34,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {capabilities.isDesktop ? (
             <>
               <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-1.5 font-mono text-xs text-slate-400">
@@ -51,20 +51,20 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
             <>
               {capabilities.wasmStatus === "error" ? (
                 <div
-                  className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-1.5 font-mono text-xs text-rose-300"
+                  className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 sm:px-3 py-1 sm:py-1.5 font-mono text-[11px] sm:text-xs text-rose-300 whitespace-nowrap"
                   title={
                     capabilities.wasmError || "WebAssembly cryptographic engine failed to load"
                   }
                 >
-                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
                   <span>WASM Core Unavailable</span>
                 </div>
               ) : (
                 <div
-                  className="hidden sm:flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-3 py-1.5 font-mono text-xs text-cyan-300"
+                  className="flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-2.5 sm:px-3 py-1 sm:py-1.5 font-mono text-[11px] sm:text-xs text-cyan-300 whitespace-nowrap"
                   title="Local Rust WebAssembly engine (Argon2id, XChaCha20-Poly1305, ML-KEM-768, ML-DSA-65)"
                 >
-                  <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                  <Cpu className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
                   <span>
                     {capabilities.wasmLoaded ? "WASM Rust Core" : "WASM Rust Core (Loading...)"}
                   </span>
@@ -72,10 +72,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
               )}
 
               <div
-                className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-1.5 font-mono text-xs text-amber-300/90"
+                className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/20 px-2.5 sm:px-3 py-1 sm:py-1.5 font-mono text-[11px] sm:text-xs text-amber-300/90 whitespace-nowrap"
                 title="Browser Sandbox (No OS Lock): OS memory locking, SMTP relay, and local server require the Desktop App"
               >
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400/90" />
+                <ShieldAlert className="h-3.5 w-3.5 text-amber-400/90 shrink-0" />
                 <span>Browser Sandbox</span>
               </div>
             </>
