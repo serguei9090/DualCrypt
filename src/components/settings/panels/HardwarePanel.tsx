@@ -6,7 +6,9 @@ import {
   performHardwareTokenChallenge,
   type YubiKeyDevice,
 } from "../../../lib/tauri";
+import { AlertBanner } from "../../ui/AlertBanner";
 import { IconButton } from "../../ui/IconButton";
+import { StatusMessage } from "../../ui/StatusMessage";
 
 export const HardwarePanel: React.FC = () => {
   const [tokens, setTokens] = useState<YubiKeyDevice[]>([]);
@@ -124,11 +126,16 @@ export const HardwarePanel: React.FC = () => {
           </div>
         )}
 
-        {activeChallengeResult && (
-          <div className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 text-xs font-mono text-amber-300 break-all">
-            {activeChallengeResult}
-          </div>
-        )}
+        {activeChallengeResult &&
+          (activeChallengeResult.startsWith("❌") ? (
+            <AlertBanner className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 text-xs font-mono text-amber-300 break-all">
+              {activeChallengeResult}
+            </AlertBanner>
+          ) : (
+            <StatusMessage className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 text-xs font-mono text-amber-300 break-all">
+              {activeChallengeResult}
+            </StatusMessage>
+          ))}
       </div>
     </div>
   );

@@ -17,7 +17,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.25)]">
-            <Shield className="h-5 w-5" />
+            <Shield className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -38,12 +38,12 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
           {capabilities.isDesktop ? (
             <>
               <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-1.5 font-mono text-xs text-slate-400">
-                <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                <Cpu className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                 <span>Rust GF(256) Core</span>
               </div>
 
               <div className="flex items-center gap-1.5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-1.5 font-mono text-xs text-emerald-400">
-                <Lock className="h-3.5 w-3.5" />
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Memory Locked</span>
               </div>
             </>
@@ -56,7 +56,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
                     capabilities.wasmError || "WebAssembly cryptographic engine failed to load"
                   }
                 >
-                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
                   <span>WASM Core Unavailable</span>
                 </div>
               ) : (
@@ -64,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
                   className="hidden sm:flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-950/40 px-3 py-1.5 font-mono text-xs text-cyan-300"
                   title="Local Rust WebAssembly engine (Argon2id, XChaCha20-Poly1305, ML-KEM-768, ML-DSA-65)"
                 >
-                  <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                  <Cpu className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
                   <span>
                     {capabilities.wasmLoaded ? "WASM Rust Core" : "WASM Rust Core (Loading...)"}
                   </span>
@@ -75,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
                 className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-950/20 px-3 py-1.5 font-mono text-xs text-amber-300/90"
                 title="Browser Sandbox (No OS Lock): OS memory locking, SMTP relay, and local server require the Desktop App"
               >
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400/90" />
+                <ShieldAlert className="h-3.5 w-3.5 text-amber-400/90" aria-hidden="true" />
                 <span>Browser Sandbox</span>
               </div>
             </>
@@ -85,7 +85,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
             <button
               type="button"
               disabled={disabled}
-              aria-label="Open Settings"
+              aria-label="Settings, SMTP & Defaults"
               onClick={() => onTabChange("settings")}
               className={cn(
                 "flex items-center justify-center p-2 rounded-lg border transition-all",
@@ -101,6 +101,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, onTabChange, disabled
               }
             >
               <Settings
+                aria-hidden="true"
                 className={cn(
                   "h-4 w-4 transition-transform duration-300",
                   !disabled && "hover:rotate-45",

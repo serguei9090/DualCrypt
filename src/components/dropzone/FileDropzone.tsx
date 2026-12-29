@@ -4,12 +4,14 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { isTauriEnvironment } from "../../lib/tauri";
 import { cn, formatBytes } from "../../lib/utils";
+import { useAnnounce } from "../ui/LiveAnnouncer";
 
 interface FileDropzoneProps {
   onFileSelected: (path: string, name: string, size?: number, rawFile?: File) => void;
   selectedFileName?: string | null;
   selectedFileSize?: number | null;
   acceptDencOnly?: boolean;
+  compact?: boolean;
 }
 
 interface WebkitFileEntry {
@@ -69,7 +71,9 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
   selectedFileName,
   selectedFileSize,
   acceptDencOnly = false,
+  compact = false,
 }) => {
+  const announce = useAnnounce();
   const [isDragging, setIsDragging] = useState(false);
   const [isPackagingFolder, setIsPackagingFolder] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -91,6 +95,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
               const droppedPath = event.payload.paths[0];
               const name = droppedPath.split(/[\\/]/).pop() || droppedPath;
               onFileSelected(droppedPath, name);
+              announce(`File selected: ${name}.`);
             }
           }
         });
@@ -103,7 +108,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
     return () => {
       if (unlisten) unlisten();
     };
-  }, [onFileSelected]);
+  }, [onFileSelected, announce]);
 
   const handlePickFile = async () => {
     if (isTauriEnvironment()) {
@@ -120,6 +125,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       if (selected && typeof selected === "string") {
         const name = selected.split(/[\\/]/).pop() || selected;
         onFileSelected(selected, name);
+        announce(`File selected: ${name}.`);
       }
     } else {
       fileInputRef.current?.click();
@@ -137,6 +143,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       if (selected && typeof selected === "string") {
         const name = selected.split(/[\\/]/).pop() || selected;
         onFileSelected(selected, `📁 ${name} (Folder Archive)`);
+        announce(`Folder selected: ${name}.`);
       }
     } else {
       const input = document.createElement("input");
@@ -146,6 +153,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
         const fileList = (ev.target as HTMLInputElement).files;
         if (fileList && fileList.length > 0) {
           setIsPackagingFolder(true);
+          announce("Archiving folder hierarchy into TAR stream.");
           try {
             const folderName = fileList[0].webkitRelativePath?.split("/")[0] || "Folder_Archive";
             const files: { file: globalThis.File; relativePath: string }[] = [];
@@ -183,6 +191,9 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
               totalSize,
               tarFile,
             );
+            announce(
+              `Folder archived and ready: ${folderName}, ${files.length} files (${formatBytes(totalSize)}).`,
+            );
           } finally {
             setIsPackagingFolder(false);
           }
@@ -204,6 +215,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       if (isTauriEnvironment() && filePath) {
         const name = filePath.split(/[\\/]/).pop() || filePath;
         onFileSelected(filePath, name, firstFile.size);
+        announce(`File selected: ${name}.`);
         return;
       }
     }
@@ -217,6 +229,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       ).webkitGetAsEntry?.();
       if (entry?.isDirectory) {
         setIsPackagingFolder(true);
+        announce("Archiving folder hierarchy into TAR stream.");
         try {
           const folderName = entry.name || "Folder_Archive";
           const scannedFiles = await scanEntryRecursive(entry, `${folderName}/`);
@@ -248,6 +261,9 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
               totalSize,
               tarFile,
             );
+            announce(
+              `Folder archived and ready: ${folderName}, ${scannedFiles.length} files (${formatBytes(totalSize)}).`,
+            );
             return;
           }
         } finally {
@@ -261,8 +277,66 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       const file = files[0] as FileWithPath;
       const path = file.path || file.name;
       onFileSelected(path, file.name, file.size, file);
+      announce(`File selected: ${file.name} (${formatBytes(file.size)}).`);
     }
   };
+
+  if (compact && selectedFileName && !isPackagingFolder) {
+    return (
+      <section
+        aria-label="Selected File Summary"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragging(true);
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={handleDrop}
+        className={cn(
+          "rounded-xl border px-4 py-3 flex items-center justify-between gap-3 transition-all backdrop-blur-md",
+          isDragging
+            ? "border-cyan-400 bg-cyan-950/30 shadow-[0_0_20px_rgba(6,182,212,0.2)]"
+            : "border-emerald-500/35 bg-slate-900/80 shadow-sm",
+        )}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={acceptDencOnly ? ".denc" : undefined}
+          className="hidden"
+          data-testid={acceptDencOnly ? "denc-file-input" : "payload-file-input"}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              onFileSelected(file.name, file.name, file.size, file);
+            }
+          }}
+        />
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-emerald-950/70 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+            <File className="h-4 w-4" />
+          </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="text-sm font-semibold text-slate-100 truncate"
+              title={selectedFileName}
+            >
+              {selectedFileName}
+            </span>
+            <span className="px-2 py-0.5 text-[11px] font-mono font-medium bg-emerald-950/80 text-emerald-400 border border-emerald-500/30 rounded shrink-0">
+              {selectedFileSize ? formatBytes(selectedFileSize) : "Ready"}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handlePickFile}
+          className="text-xs font-medium text-cyan-400 hover:text-cyan-300 underline underline-offset-4 shrink-0 transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-cyan-500 focus-visible:outline-none rounded px-1 py-0.5"
+        >
+          Change File
+        </button>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -292,6 +366,7 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
           const file = e.target.files?.[0];
           if (file) {
             onFileSelected(file.name, file.name, file.size, file);
+            announce(`File selected: ${file.name} (${formatBytes(file.size)}).`);
           }
         }}
       />

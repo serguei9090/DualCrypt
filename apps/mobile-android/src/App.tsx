@@ -169,15 +169,15 @@ export const App: React.FC = () => {
       <div className="w-full space-y-4">
         {/* Top Mobile Header */}
         <header
-          className={`w-full flex items-center justify-between py-2.5 px-3 rounded-2xl border backdrop-blur-md transition-colors ${
+          className={`w-full flex flex-wrap items-center justify-between gap-2 py-2.5 px-3 rounded-2xl border backdrop-blur-md transition-colors ${
             theme === "dark"
               ? "border-slate-800/80 bg-slate-950/70"
               : "border-slate-300/80 bg-white/80 shadow-sm"
           }`}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-[min(100%,10rem)] flex-1">
             <div
-              className={`p-2 rounded-xl border ${
+              className={`p-2 rounded-xl border shrink-0 ${
                 theme === "dark"
                   ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.2)]"
                   : "bg-cyan-600/10 border-cyan-600/30 text-cyan-600 shadow-sm"
@@ -185,7 +185,7 @@ export const App: React.FC = () => {
             >
               <Smartphone className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1 break-words">
               <div
                 className={`font-mono text-xs font-bold tracking-wider ${
                   theme === "dark" ? "text-white" : "text-slate-900"
@@ -203,12 +203,12 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Help / Air-Gap Isolation Info */}
             <button
               type="button"
               onClick={() => setShowAirGapInfo(true)}
-              className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+              className={`p-1.5 rounded-xl border transition-colors cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                 theme === "dark"
                   ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700"
                   : "bg-slate-200 border-slate-300 text-slate-600 hover:text-slate-900"
@@ -222,7 +222,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={toggleTheme}
-              className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+              className={`p-1.5 rounded-xl border transition-colors cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                 theme === "dark"
                   ? "bg-slate-900 border-slate-800 text-amber-400 hover:text-amber-300"
                   : "bg-slate-200 border-slate-300 text-slate-700 hover:text-slate-950"
@@ -242,7 +242,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() => setShowSecuritySettings(true)}
                   aria-label="Security Settings"
-                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                     showSecuritySettings
                       ? theme === "dark"
                         ? "bg-cyan-500/15 border-cyan-400 text-cyan-300 ring-2 ring-cyan-500/30"
@@ -259,7 +259,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={handleLock}
                   aria-label="Lock Authenticator"
-                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer select-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
                     theme === "dark"
                       ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
                       : "bg-slate-200 border-slate-300 text-slate-600 hover:text-slate-900"
@@ -299,11 +299,11 @@ export const App: React.FC = () => {
           }
         >
           {/* Tab Navigation */}
-          <div className="flex rounded-xl bg-slate-900/80 p-1 border border-slate-800 mt-3 shrink-0">
+          <div className="flex flex-wrap gap-1 rounded-xl bg-slate-900/80 p-1 border border-slate-800 mt-3 shrink-0">
             <button
               type="button"
               onClick={() => setModalTab("about")}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+              className={`flex-1 min-w-[min(100%,8rem)] py-1.5 px-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                 modalTab === "about"
                   ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
                   : "text-slate-400 hover:text-slate-200"
@@ -314,7 +314,7 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setModalTab("airgap")}
-              className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
+              className={`flex-1 min-w-[min(100%,8rem)] py-1.5 px-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                 modalTab === "airgap"
                   ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30"
                   : "text-slate-400 hover:text-slate-200"
@@ -325,7 +325,7 @@ export const App: React.FC = () => {
           </div>
 
           {/* Scrollable Tab Content */}
-          <div className="my-3 space-y-3 text-xs overflow-y-auto pr-1 flex-1">
+          <div className="my-3 space-y-3 text-xs overflow-y-auto pr-1 flex-1 min-h-0 break-words">
             {modalTab === "about" ? (
               <>
                 {/* Thank you note */}
@@ -498,7 +498,7 @@ export const App: React.FC = () => {
                 </div>
 
                 <div
-                  className={`p-3.5 rounded-xl border text-left font-mono text-[11px] leading-relaxed ${
+                  className={`p-3.5 rounded-xl border text-left font-mono text-[11px] leading-relaxed break-words ${
                     theme === "dark"
                       ? "bg-rose-950/20 border-rose-500/30 text-rose-300"
                       : "bg-rose-50 border-rose-200 text-rose-800"

@@ -298,6 +298,58 @@ export async function executeWebEncryption(
   }
 }
 
+export interface NormalizedWebDecryptCredential {
+  custodian_id: number;
+  passphrase?: string;
+  direct_share?: { id: number; data: number[] };
+  pqc_private_key_base64?: string;
+}
+
+/**
+ * Normalizes browser decryption credentials and enforces that any direct share's
+ * embedded `share.id` matches its declared `custodian_id`.
+ */
+export function normalizeWebDecryptCredentials(
+  credentials: StartDecryptRequest["credentials"],
+): NormalizedWebDecryptCredential[] {
+  return credentials.map((c) => {
+    let directShare: { id: number; data: number[] } | undefined;
+    if (c.share_data_json) {
+      const parsed = JSON.parse(c.share_data_json);
+      if (parsed && typeof parsed.id === "number" && Array.isArray(parsed.data)) {
+        directShare = { id: parsed.id, data: parsed.data };
+      } else if (
+        parsed?.share &&
+        typeof parsed.share.id === "number" &&
+        Array.isArray(parsed.share.data)
+      ) {
+        directShare = { id: parsed.share.id, data: parsed.share.data };
+      }
+    }
+
+    if (directShare && directShare.id !== c.custodian_id) {
+      throw new Error(
+        `Custodian ID mismatch: credential specifies custodian ${c.custodian_id}, but share belongs to custodian ${directShare.id}`,
+      );
+    }
+
+    return {
+      custodian_id: c.custodian_id,
+      passphrase: c.passphrase,
+      direct_share: directShare,
+      pqc_private_key_base64: c.pqc_private_key_base64,
+    };
+  });
+}
+
+/**
+ * Executes container decryption in browser mode via the Rust WASM engine.
+ *
+ * Dead Man's Quorum timelocks (`manifest.custodian_timelocks`) and embedded
+ * `share.id` bindings are enforced inside `denc-wasm` (via `denc_core::validate_timelocks`)
+ * using the current UTC timestamp. Note that client-side UTC clock checks are advisory
+ * against an adversary who controls the local OS or browser clock.
+ */
 export async function executeWebDecryption(
   request: StartDecryptRequest,
   onProgress: (payload: ProgressPayload) => void,
@@ -306,6 +358,9 @@ export async function executeWebDecryption(
   if (!dencBytes || dencBytes.length < 12) {
     throw new Error("No binary .denc file payload provided for decryption.");
   }
+
+  const normalizedCredentials = normalizeWebDecryptCredentials(request.credentials);
+
   await ensureWasmReady();
 
   cancelWebCryptoJob();
@@ -325,28 +380,6 @@ export async function executeWebDecryption(
     throughput_bytes_per_sec: 0,
     eta_seconds: 0,
     phase: "WASM Rust Core: Reconstructing Quorum & Verifying AEAD",
-  });
-
-  const normalizedCredentials = request.credentials.map((c) => {
-    let directShare: { id: number; data: number[] } | undefined;
-    if (c.share_data_json) {
-      const parsed = JSON.parse(c.share_data_json);
-      if (parsed && typeof parsed.id === "number" && Array.isArray(parsed.data)) {
-        directShare = { id: parsed.id, data: parsed.data };
-      } else if (
-        parsed?.share &&
-        typeof parsed.share.id === "number" &&
-        Array.isArray(parsed.share.data)
-      ) {
-        directShare = { id: parsed.share.id, data: parsed.share.data };
-      }
-    }
-    return {
-      custodian_id: c.custodian_id,
-      passphrase: c.passphrase,
-      direct_share: directShare,
-      pqc_private_key_base64: c.pqc_private_key_base64,
-    };
   });
 
   const credsJson = JSON.stringify(normalizedCredentials);
@@ -550,6 +583,49 @@ export interface TarEntry {
   mtime?: number;
 }
 
+function sanitizeTarEntryName(rawName: string): string {
+  return rawName
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+    .join("/");
+}
+
+function splitUstarPath(
+  normalizedPath: string,
+  encoder: TextEncoder,
+): { nameBytes: Uint8Array; prefixBytes: Uint8Array } {
+  const fullBytes = encoder.encode(normalizedPath);
+  if (fullBytes.length <= 100) {
+    return { nameBytes: fullBytes, prefixBytes: new Uint8Array(0) };
+  }
+
+  // Split at a `/` boundary so prefix <= 155 bytes and name <= 100 bytes (POSIX USTAR)
+  let splitIdx = -1;
+  for (let i = normalizedPath.length - 1; i > 0; i--) {
+    if (normalizedPath[i] === "/") {
+      const prefixCandidate = encoder.encode(normalizedPath.slice(0, i));
+      const nameCandidate = encoder.encode(normalizedPath.slice(i + 1));
+      if (prefixCandidate.length <= 155 && nameCandidate.length <= 100) {
+        splitIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (splitIdx > 0) {
+    return {
+      prefixBytes: encoder.encode(normalizedPath.slice(0, splitIdx)),
+      nameBytes: encoder.encode(normalizedPath.slice(splitIdx + 1)),
+    };
+  }
+
+  return {
+    prefixBytes: new Uint8Array(0),
+    nameBytes: fullBytes.subarray(0, 100),
+  };
+}
+
 /// Package multiple files with relative paths into a standard POSIX TAR byte archive in browser
 export function packTarWeb(entries: TarEntry[]): Uint8Array {
   let totalBlocks = 0;
@@ -565,9 +641,13 @@ export function packTarWeb(entries: TarEntry[]): Uint8Array {
   for (const entry of entries) {
     const header = buffer.subarray(offset, offset + 512);
 
-    // File name (0..100)
-    const nameBytes = encoder.encode(entry.name);
+    // Normalized relative file name (0..100) + optional USTAR prefix (345..500)
+    const safeName = sanitizeTarEntryName(entry.name) || "file";
+    const { nameBytes, prefixBytes } = splitUstarPath(safeName, encoder);
     header.set(nameBytes.subarray(0, Math.min(100, nameBytes.length)), 0);
+    if (prefixBytes.length > 0) {
+      header.set(prefixBytes.subarray(0, Math.min(155, prefixBytes.length)), 345);
+    }
 
     // File mode (100..108) e.g. "0000644\0"
     header.set(encoder.encode("0000644\0"), 100);
@@ -632,7 +712,11 @@ export function unpackTarWeb(tarBytes: Uint8Array): TarEntry[] {
 
     let nameEnd = 0;
     while (nameEnd < 100 && header[nameEnd] !== 0) nameEnd++;
-    const name = decoder.decode(header.subarray(0, nameEnd)).trim();
+    const rawName = decoder.decode(header.subarray(0, nameEnd)).trim();
+    let prefixEnd = 345;
+    while (prefixEnd < 500 && header[prefixEnd] !== 0) prefixEnd++;
+    const prefix = decoder.decode(header.subarray(345, prefixEnd)).trim();
+    const name = prefix ? `${prefix}/${rawName}` : rawName;
     if (!name) break;
 
     let sizeStr = "";

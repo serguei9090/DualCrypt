@@ -546,13 +546,13 @@ To enable production code signing for Android APKs and desktop auto-updates, con
 
 ### Prerequisites
 * **Rust**: `1.80+` (with `cargo`)
-* **Bun**: `1.0+`
-* **Biome**: Globally installed (`biome check --write .`)
+* **Bun**: `1.2.14` (pinned in `.bun-version`)
+* **Biome**: Pinned in `package.json` / `bun.lock` (run via `bun run lint:check` or `bun run lint`)
 
 ### Run Locally
 ```bash
-# Install frontend dependencies
-bun install
+# Install frontend dependencies (matches CI frozen lockfile enforcement)
+bun install --frozen-lockfile
 
 # Run desktop application in development mode
 bun run tauri dev

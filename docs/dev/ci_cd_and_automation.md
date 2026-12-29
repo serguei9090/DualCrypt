@@ -41,13 +41,13 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
-      - name: Install Biome Globally
-        run: bun add -g @biomejs/biome
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
 
       - name: Run Biome Check
-        run: biome check .
+        run: bunx biome check .
 
   rust-crypto-core:
     name: 🔒 Rust Cryptographic Tests & Cargo Check
@@ -106,7 +106,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Build Wasm Engine
         env:
@@ -116,7 +116,7 @@ jobs:
           wasm-pack build --target web --out-dir ../../src/wasm
 
       - name: Install Dependencies
-        run: bun install --frozen-lockfile || bun install
+        run: bun install --frozen-lockfile
 
       - name: Build Desktop Application (TypeScript & Vite)
         run: bun run build
@@ -131,12 +131,12 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install Mobile Dependencies & Build
         run: |
           cd apps/mobile-android
-          bun install --frozen-lockfile || bun install
+          bun install --frozen-lockfile
           bun run build
 ```
 

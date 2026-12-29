@@ -93,7 +93,7 @@ export const AuditHistoryView: React.FC = () => {
                 <span>Operational Audit & Activity Ledger</span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-950/80 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono text-amber-300">
                   <ShieldCheck className="h-2.5 w-2.5 text-amber-400" />
-                  Tamper-Resistant Log
+                  Local Activity Log
                 </span>
               </h3>
               <p className="text-xs text-slate-400">
@@ -370,10 +370,10 @@ export const AuditHistoryView: React.FC = () => {
       {/* Theoretical & Security Guarantees */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-200">Tamper-Resistant Local Ledger</h4>
+          <h4 className="text-xs font-semibold text-slate-200">Local Browser Audit Log</h4>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Operations are recorded with high-precision timestamps, quorum parameters, cipher
-            suites, and cryptographic author signatures.
+            Operations are stored locally on this device with high-precision timestamps, quorum
+            parameters, cipher suites, and cryptographic author signatures.
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">

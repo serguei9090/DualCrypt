@@ -11,7 +11,7 @@ import {
   Tag,
 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   type AirGapChallenge,
   AirGapFrameCollector,
@@ -22,6 +22,7 @@ import { authenticateWithBiometrics } from "../lib/biometricAuth";
 import type { VaultKeyItem } from "../lib/vaultStorage";
 import { AnimatedQrStream } from "./AnimatedQrStream";
 import { QrCameraScanner } from "./QrCameraScanner";
+import { AlertBanner } from "./ui/AlertBanner";
 
 interface DecryptScannerProps {
   keys: VaultKeyItem[];
@@ -94,30 +95,33 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
     handleChallengeScanned(parsed);
   };
 
-  const handleChallengeScanned = (challenge: AirGapChallenge) => {
-    setActiveChallenge(challenge);
+  const handleChallengeScanned = useCallback(
+    (challenge: AirGapChallenge) => {
+      setActiveChallenge(challenge);
 
-    // Automatic Matching against Offline Enclave Keys
-    setAvailableVaultKeys(keys);
+      // Automatic Matching against Offline Enclave Keys
+      setAvailableVaultKeys(keys);
 
-    const exactMatch = keys.find(
-      (k) =>
-        k.fileName.toLowerCase() === challenge.fileName.toLowerCase() &&
-        k.custodianId === challenge.custodianId,
-    );
-
-    if (exactMatch) {
-      setMatchedVaultKey(exactMatch);
-    } else {
-      // Check if there is any key matching the filename
-      const fileMatch = keys.find(
-        (k) => k.fileName.toLowerCase() === challenge.fileName.toLowerCase(),
+      const exactMatch = keys.find(
+        (k) =>
+          k.fileName.toLowerCase() === challenge.fileName.toLowerCase() &&
+          k.custodianId === challenge.custodianId,
       );
-      if (fileMatch) {
-        setMatchedVaultKey(fileMatch);
+
+      if (exactMatch) {
+        setMatchedVaultKey(exactMatch);
+      } else {
+        // Check if there is any key matching the filename
+        const fileMatch = keys.find(
+          (k) => k.fileName.toLowerCase() === challenge.fileName.toLowerCase(),
+        );
+        if (fileMatch) {
+          setMatchedVaultKey(fileMatch);
+        }
       }
-    }
-  };
+    },
+    [keys],
+  );
 
   const handleApprove = async (useBiometric = true) => {
     if (!activeChallenge) return;
@@ -249,13 +253,10 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
               </div>
 
               {manualError && (
-                <div
-                  role="alert"
-                  className="p-2.5 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-[11px] font-mono flex items-start gap-2"
-                >
+                <AlertBanner className="p-2.5 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-[11px] font-mono flex items-start gap-2">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>{manualError}</span>
-                </div>
+                </AlertBanner>
               )}
 
               <div className="flex gap-2">
@@ -499,10 +500,10 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
             )}
 
             {authError && (
-              <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-xs flex items-start gap-2 text-left">
+              <AlertBanner className="p-3 rounded-xl border border-rose-500/30 bg-rose-950/20 text-rose-400 text-xs flex items-start gap-2 text-left">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <p className="font-mono text-[11px]">{authError}</p>
-              </div>
+              </AlertBanner>
             )}
 
             <button
