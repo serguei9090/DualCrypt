@@ -139,6 +139,19 @@ export const App: React.FC = () => {
   const [errorTab, setErrorTab] = useState<"encrypt" | "decrypt" | null>(null);
   const launchCheckedRef = useRef(false);
 
+  // Prevent accidental window/tab close while a cryptographic stream is running
+  useEffect(() => {
+    if (!job.isRunning) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [job.isRunning]);
+
   const handleGenerateAuthorKey = async () => {
     setIsGeneratingAuthorKey(true);
     try {
@@ -631,7 +644,10 @@ export const App: React.FC = () => {
         {/* Browser WebAssembly Runtime Notice Strip */}
         {!capabilities.isDesktop &&
           (capabilities.wasmStatus === "error" ? (
-            <div className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
+            <div
+              role="alert"
+              className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4"
+            >
               <div className="flex items-center gap-2.5 text-xs text-rose-200">
                 <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
                 <span>
@@ -652,8 +668,9 @@ export const App: React.FC = () => {
               </p>
               <button
                 type="button"
-                onClick={() => setActiveTab("settings")}
-                className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer"
+                disabled={job.isRunning}
+                onClick={() => handleTabChange("settings")}
+                className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Learn more
               </button>
@@ -662,7 +679,10 @@ export const App: React.FC = () => {
 
         {/* Error Alert */}
         {showErrorBanner && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md"
+          >
             <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
             <div className="flex-1 font-mono">{job.error}</div>
             <button
@@ -948,7 +968,9 @@ export const App: React.FC = () => {
 
                             <div className="space-y-1">
                               <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                                <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
+                                <label htmlFor="author-signing-key-input">
+                                  ML-DSA-65 Private Signing Key (Base64 Seed)
+                                </label>
                                 {authorSigningKeyBase64 && (
                                   <span className="text-emerald-400 flex items-center gap-1">
                                     <ShieldCheck className="h-3 w-3" /> Key Loaded
@@ -956,7 +978,10 @@ export const App: React.FC = () => {
                                 )}
                               </div>
                               <input
+                                id="author-signing-key-input"
                                 type="password"
+                                autoComplete="new-password"
+                                data-lpignore="true"
                                 value={authorSigningKeyBase64}
                                 onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
                                 placeholder="Paste 32-byte Base64 ML-DSA Seed or click generate above..."

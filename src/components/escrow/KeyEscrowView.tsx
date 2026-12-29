@@ -386,8 +386,9 @@ export const KeyEscrowView: React.FC = () => {
               </span>
             </h3>
             <p className="text-xs text-slate-400">
-              Generate standalone quantum-safe keypairs, distribute shareable public keys
-              (`.pqc.pub`), and verify key tokens offline.
+              Generate standalone quantum-safe keypairs, distribute shareable public keys (
+              <code className="font-mono text-slate-300">.pqc.pub</code>), and verify key tokens
+              offline.
             </p>
           </div>
         </div>
@@ -489,6 +490,8 @@ export const KeyEscrowView: React.FC = () => {
                 <div className="pt-1">
                   <input
                     type="password"
+                    autoComplete="new-password"
+                    data-lpignore="true"
                     value={pinCode}
                     onChange={(e) => setPinCode(e.target.value)}
                     placeholder="Set 4-12 digit PIN or passphrase..."
@@ -645,8 +648,10 @@ export const KeyEscrowView: React.FC = () => {
           </div>
 
           <p className="text-xs text-slate-400">
-            Inspect any `.dkey`, `.pqc`, or `.pqc.pub` file to view its metadata and test its PIN
-            protection without initiating a decryption process.
+            Inspect any <code className="font-mono text-slate-300">.dkey</code>,{" "}
+            <code className="font-mono text-slate-300">.pqc</code>, or{" "}
+            <code className="font-mono text-slate-300">.pqc.pub</code> file to view its metadata and
+            test its PIN protection without initiating a decryption process.
           </p>
 
           <button
@@ -726,6 +731,8 @@ export const KeyEscrowView: React.FC = () => {
                   <div className="flex gap-2">
                     <input
                       type="password"
+                      autoComplete="new-password"
+                      data-lpignore="true"
                       value={testPin}
                       onChange={(e) => setTestPin(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && handleTestPinUnlock()}
@@ -875,23 +882,22 @@ export const KeyEscrowView: React.FC = () => {
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
           <h4 className="text-xs font-semibold text-slate-200">Zero Trust Guarantee</h4>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Any party with fewer than \(k\) shares has zero mathematical knowledge of the key, even
+            Any party with fewer than k shares has zero mathematical knowledge of the key, even
             against quantum adversaries.
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
           <h4 className="text-xs font-semibold text-slate-200">Memory Hygiene</h4>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Reconstructed keys and shares implement{" "}
-            <code className="text-cyan-400 font-mono">ZeroizeOnDrop</code> and are immediately
-            purged after stream initiation.
+            Reconstructed keys and shares are automatically wiped from memory as soon as they are no
+            longer needed after stream initiation.
           </p>
         </div>
         <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 space-y-2">
           <h4 className="text-xs font-semibold text-slate-200">Tamper Evident</h4>
           <p className="text-[11px] text-slate-400 leading-relaxed">
-            Authenticated STREAM cipher with per-chunk MAC tags prevents any byte manipulation or
-            chunk reordering.
+            Authenticated chunk-by-chunk encryption verifies every data block so any tampering,
+            corruption, or reordering is immediately detected.
           </p>
         </div>
       </div>

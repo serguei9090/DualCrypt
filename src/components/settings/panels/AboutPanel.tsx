@@ -77,8 +77,8 @@ export const AboutPanel: React.FC = () => {
               <span>🔐 Multi-Party Custody (SSS)</span>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Shamir&apos;s Secret Sharing over $GF(256)$ with flexible $k$-of-$n$ quorums. No
-              single party can reconstruct or decrypt the data in isolation.
+              Shamir&apos;s Secret Sharing over GF(256) with flexible k-of-n quorums. No single
+              party can reconstruct or decrypt the data in isolation.
             </p>
           </div>
 
