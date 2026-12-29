@@ -9,7 +9,7 @@ This guide provides instructions for setting up your local development environme
 | Tool / Runtime | Standard Command | Purpose |
 | :--- | :--- | :--- |
 | **Rust Toolchain** | `cargo`, `rustc` ($\ge 1.80$) | Compiles `denc-core`, `denc-cli`, and Tauri backend. |
-| **JavaScript / TypeScript** | `bun` ($\ge 1.1$) | Package management and frontend development. Prefer `bun` over `npm`. |
+| **JavaScript / TypeScript** | `bun` (`1.2.14`, pinned in `.bun-version`) | Package management and frontend development. Prefer `bun` over `npm`. |
 | **JS / TS Runner** | `bunx` | Tool runner. Prefer `bunx` over `npx`. |
 | **Linter & Formatter** | `biome` | Global linter & formatter (`biome check --write .`). |
 | **WebAssembly Pack** | `wasm-pack` | Compiles `crates/denc-wasm` to JavaScript/WASM bindings. |
@@ -25,8 +25,8 @@ This guide provides instructions for setting up your local development environme
 git clone https://github.com/serguei9090/DualCrypt.git
 cd DualCrypt
 
-# Install root dependencies via bun
-bun install
+# Install root dependencies via bun (matches CI frozen lockfile enforcement)
+bun install --frozen-lockfile
 ```
 
 ### 1.2 Install Rust & WASM Target
@@ -88,7 +88,7 @@ bun run tauri build
 ### 2.5 Build Android Authenticator App
 ```bash
 cd apps/mobile-android
-bun install
+bun install --frozen-lockfile
 bun run build
 
 # Sync web assets to native Android project

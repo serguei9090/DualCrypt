@@ -34,12 +34,12 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install Dependencies & Build Web Assets
         run: |
           cd apps/mobile-android
-          bun install --frozen-lockfile || bun install
+          bun install --frozen-lockfile
           bun run build
           bunx cap sync android
 
