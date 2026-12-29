@@ -1,7 +1,7 @@
 use crate::state::AppState;
 use denc_core::cipher::CipherSuite;
 use denc_core::container::AuthType;
-use denc_core::{encrypt_file, CustodianInput, EncryptionParams, ExportedKeyShare};
+use denc_core::{encrypt_paths, CustodianInput, EncryptionParams, ExportedKeyShare};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -30,7 +30,10 @@ pub struct EncryptCustodianPayload {
 
 #[derive(Debug, Deserialize)]
 pub struct StartEncryptRequest {
+    #[serde(default)]
     pub input_path: String,
+    #[serde(default)]
+    pub input_paths: Option<Vec<String>>,
     pub output_path: String,
     pub cipher: String, // "aes-256-gcm" | "xchacha20-poly1305"
     pub threshold_k: u8,
@@ -39,6 +42,29 @@ pub struct StartEncryptRequest {
     pub author_signing_key_base64: Option<String>,
     pub author_label: Option<String>,
     pub manifest: Option<denc_core::container::DencManifest>,
+}
+
+impl StartEncryptRequest {
+    /// Returns the effective list of input paths, preferring `input_paths` when non-empty
+    /// and falling back to the backward-compatible `input_path`.
+    pub fn resolved_input_paths(&self) -> Vec<String> {
+        if let Some(ref paths) = self.input_paths {
+            let filtered: Vec<String> = paths
+                .iter()
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect();
+            if !filtered.is_empty() {
+                return filtered;
+            }
+        }
+        let single = self.input_path.trim();
+        if !single.is_empty() {
+            vec![single.to_string()]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +78,10 @@ pub struct EncryptResponse {
 pub fn validate_encrypt_request(
     request: &StartEncryptRequest,
 ) -> Result<Vec<CustodianInput>, String> {
+    if request.resolved_input_paths().is_empty() {
+        return Err("At least one input file or folder path is required for encryption.".to_string());
+    }
+
     if request.threshold_k < 2 || request.total_n < request.threshold_k || request.total_n > 16 {
         return Err(format!(
             "Invalid quorum policy ({}-of-{}): threshold must satisfy 2 <= k <= n <= 16.",
@@ -144,6 +174,10 @@ pub async fn start_encryption(
         _ => CipherSuite::Aes256Gcm,
     };
 
+    let input_paths = request.resolved_input_paths();
+    let output_path = request.output_path.clone();
+    let job_id_clone = job_id.clone();
+
     let params = EncryptionParams {
         cipher,
         threshold_k: request.threshold_k,
@@ -154,10 +188,6 @@ pub async fn start_encryption(
         author_label: request.author_label,
         manifest: request.manifest,
     };
-
-    let input_path = request.input_path.clone();
-    let output_path = request.output_path.clone();
-    let job_id_clone = job_id.clone();
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let cancel_flag_watcher = cancel_flag.clone();
@@ -204,8 +234,8 @@ pub async fn start_encryption(
             }
         };
 
-        encrypt_file(
-            &input_path,
+        encrypt_paths(
+            &input_paths,
             &output_path,
             params,
             progress_cb,
@@ -233,6 +263,7 @@ mod tests {
     fn make_base_request() -> StartEncryptRequest {
         StartEncryptRequest {
             input_path: "/tmp/in.pdf".to_string(),
+            input_paths: None,
             output_path: "/tmp/in.pdf.denc".to_string(),
             cipher: "aes-256-gcm".to_string(),
             threshold_k: 2,
@@ -298,5 +329,26 @@ mod tests {
         req.total_n = 3;
         let err = validate_encrypt_request(&req).unwrap_err();
         assert!(err.contains("2 <= k <= n <= 16"));
+    }
+
+    #[test]
+    fn resolves_multi_input_paths_with_backward_compatibility() {
+        let mut req = make_base_request();
+        assert_eq!(req.resolved_input_paths(), vec!["/tmp/in.pdf".to_string()]);
+
+        req.input_paths = Some(vec![
+            "/tmp/a.txt".to_string(),
+            "/tmp/folder".to_string(),
+        ]);
+        assert_eq!(
+            req.resolved_input_paths(),
+            vec!["/tmp/a.txt".to_string(), "/tmp/folder".to_string()]
+        );
+        assert!(validate_encrypt_request(&req).is_ok());
+
+        req.input_path.clear();
+        req.input_paths = Some(vec![]);
+        let err = validate_encrypt_request(&req).unwrap_err();
+        assert!(err.contains("At least one input file or folder path"));
     }
 }
