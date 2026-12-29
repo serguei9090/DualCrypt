@@ -1,7 +1,7 @@
 use crate::state::AppState;
 use denc_core::cipher::CipherSuite;
 use denc_core::container::AuthType;
-use denc_core::{encrypt_paths, CustodianInput, EncryptionParams, ExportedKeyShare};
+use denc_core::{encrypt_file, CustodianInput, EncryptionParams, ExportedKeyShare};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -234,8 +234,14 @@ pub async fn start_encryption(
             }
         };
 
-        encrypt_paths(
-            &input_paths,
+        if input_paths.len() != 1 {
+            return Err(denc_core::error::DencError::Custom(
+                "Multi-item bundle encryption requires the USTAR encrypt_paths backend.".to_string(),
+            ));
+        }
+
+        encrypt_file(
+            &input_paths[0],
             &output_path,
             params,
             progress_cb,

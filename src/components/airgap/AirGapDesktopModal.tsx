@@ -67,7 +67,7 @@ export const AirGapDesktopModal: React.FC<AirGapDesktopModalProps> = ({
         onClose();
       }, 1200);
     },
-    [custodian.label, onResponseReceived, onClose],
+    [custodian.label, onResponseReceived, onClose, announce],
   );
 
   const handleManualSubmit = (e: React.FormEvent) => {

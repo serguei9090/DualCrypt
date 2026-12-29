@@ -7,6 +7,8 @@ export interface CustodianState {
   label: string;
   authType: AuthMethod;
   isVerified: boolean;
+  isVerifying?: boolean;
+  verificationError?: string | null;
   passphrase?: string;
   shareDataJson?: string;
   publicKeyBase64?: string;

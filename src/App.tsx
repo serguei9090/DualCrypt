@@ -647,13 +647,6 @@ export const App: React.FC = () => {
             }
 
             if (route.status === "pin_pending") {
-              decryptQuorum.handleStagePinKeyFile(route.custodian.custodianId, {
-                fileName: entry.fileName,
-                filePath: entry.filePath,
-                rawContent: entry.rawContent,
-                isPqc: route.isPqc,
-                custodianId: route.custodian.custodianId,
-              });
               summary.pinPending.push({
                 fileName: entry.fileName,
                 custodianId: route.custodian.custodianId,
@@ -663,27 +656,19 @@ export const App: React.FC = () => {
               continue;
             }
 
-            const submitted = decryptQuorum.handleCredentialSubmit({
+            decryptQuorum.handleCredentialSubmit({
               custodianId: route.custodian.custodianId,
               keyFileContent: route.keyFileContent,
               pqcPrivateKeyBase64: route.pqcPrivateKeyBase64,
               authType: route.authType,
-              parsedCustodianId: parsed.custodian_id,
             });
-            if (submitted) {
-              verifiedInBatch.add(route.custodian.custodianId);
-              summary.verified.push({
-                fileName: entry.fileName,
-                custodianId: route.custodian.custodianId,
-                custodianLabel: route.custodian.label,
-                isPqc: route.authType === "pqc",
-              });
-            } else {
-              summary.rejected.push({
-                fileName: entry.fileName,
-                reason: `Share identity validation failed for ${route.custodian.label} (P${route.custodian.custodianId}).`,
-              });
-            }
+            verifiedInBatch.add(route.custodian.custodianId);
+            summary.verified.push({
+              fileName: entry.fileName,
+              custodianId: route.custodian.custodianId,
+              custodianLabel: route.custodian.label,
+              isPqc: route.authType === "pqc",
+            });
           } catch (err) {
             summary.rejected.push({
               fileName: entry.fileName,
@@ -765,7 +750,6 @@ export const App: React.FC = () => {
       <Header activeTab={activeTab} onTabChange={handleTabChange} disabled={job.isRunning} />
       <TabNav
         activeTab={activeTab}
-        onTabChange={handleTabChange}
         unsavedEncryptSharesCount={unsavedEncryptSharesCount}
         disabled={job.isRunning}
       />
@@ -1150,16 +1134,6 @@ export const App: React.FC = () => {
                 <div className="space-y-6">
                   <FileDropzone
                     onFileSelected={handleDecryptFileSelected}
-                    onKeyfilesDropped={
-                      containerMetadata && hasKeyfileCustodians(decryptQuorum.custodians)
-                        ? handleBulkKeyfilePaths
-                        : undefined
-                    }
-                    onWebKeyfilesDropped={
-                      containerMetadata && hasKeyfileCustodians(decryptQuorum.custodians)
-                        ? handleBulkKeyfileFiles
-                        : undefined
-                    }
                     selectedFileName={decryptFileName}
                     selectedFileSize={decryptFileSize}
                     acceptDencOnly={true}
@@ -1204,7 +1178,6 @@ export const App: React.FC = () => {
                           mode="decrypt_unlock"
                           resetKey={decryptQuorum.resetKey}
                           onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
-                          onClearStagedPinKeyFile={decryptQuorum.handleClearStagedPinKeyFile}
                           onAirGapClick={(id) => {
                             const c = containerMetadata?.custodians.find(
                               (x) => x.custodian_id === id,

@@ -401,7 +401,6 @@ fn decrypt_payload_internal_at_time(
     }
 
     // Enforce Dead Man's Quorum timelocks & direct_share custodian ID bindings via denc-core
-    let now_utc = current_utc_timestamp();
     validate_timelocks(&header, &credentials, &[], now_utc).map_err(|e| e.to_string())?;
 
     let total_cipher_payload = (denc_bytes.len() as u64).saturating_sub(header_bytes_len as u64);
