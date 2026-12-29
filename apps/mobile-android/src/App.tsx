@@ -10,6 +10,7 @@ import {
   Mail,
   Moon,
   RotateCcw,
+  Settings,
   Shield,
   Smartphone,
   Sparkles,
@@ -22,8 +23,11 @@ import { BiometricGate } from "./components/BiometricGate";
 import { DecryptScanner } from "./components/DecryptScanner";
 import { EnrollScanner } from "./components/EnrollScanner";
 import { ResetVaultModal } from "./components/ResetVaultModal";
+import { SecuritySettingsModal } from "./components/SecuritySettingsModal";
 import { VaultView } from "./components/VaultView";
+import { type AutoLockPolicy, loadAutoLockPolicy, saveAutoLockPolicy } from "./lib/autoLockPolicy";
 import { clearBiometricKeystoreKey } from "./lib/biometricAuth";
+import { useSessionAutoLock } from "./lib/useSessionAutoLock";
 import {
   type AuthConfig,
   loadAuthConfig,
@@ -50,6 +54,8 @@ export const App: React.FC = () => {
   const [keys, setKeys] = useState<VaultKeyItem[]>([]);
   const [vaultDecryptionError, setVaultDecryptionError] = useState<string | null>(null);
   const [showRecoveryResetModal, setShowRecoveryResetModal] = useState(false);
+  const [showSecuritySettings, setShowSecuritySettings] = useState(false);
+  const [autoLockPolicy, setAutoLockPolicy] = useState<AutoLockPolicy>(() => loadAutoLockPolicy());
 
   useEffect(() => {
     localStorage.setItem("dualcrypt_mobile_theme", theme);
@@ -82,14 +88,41 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleLock = () => {
+  const handleLock = useCallback(() => {
     setSessionKey(null);
     setSalt(null);
     setKeys([]);
     setIsUnlocked(false);
     setVaultDecryptionError(null);
+    setShowSecuritySettings(false);
     setActiveScreen("vault");
-  };
+  }, []);
+
+  useSessionAutoLock({
+    isUnlocked,
+    policy: autoLockPolicy,
+    onLock: handleLock,
+  });
+
+  const handleAutoLockPolicyChange = useCallback((nextPolicy: AutoLockPolicy) => {
+    setAutoLockPolicy(nextPolicy);
+    saveAutoLockPolicy(nextPolicy);
+  }, []);
+
+  const handleVaultRekeyed = useCallback(
+    (result: {
+      newConfig: AuthConfig;
+      newSessionKey: CryptoKey;
+      newSalt: Uint8Array;
+      keys: VaultKeyItem[];
+    }) => {
+      setAuthConfig(result.newConfig);
+      setSessionKey(result.newSessionKey);
+      setSalt(result.newSalt);
+      setKeys(result.keys);
+    },
+    [],
+  );
 
   const handleVaultReset = useCallback(async () => {
     await clearBiometricKeystoreKey();
@@ -204,18 +237,38 @@ export const App: React.FC = () => {
             </button>
 
             {isUnlocked && (
-              <button
-                type="button"
-                onClick={handleLock}
-                className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                  theme === "dark"
-                    ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
-                    : "bg-slate-200 border-slate-300 text-slate-600 hover:text-slate-900"
-                }`}
-                title="Lock Authenticator"
-              >
-                <Lock className="w-3.5 h-3.5" />
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowSecuritySettings(true)}
+                  aria-label="Security Settings"
+                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                    showSecuritySettings
+                      ? theme === "dark"
+                        ? "bg-cyan-500/15 border-cyan-400 text-cyan-300 ring-2 ring-cyan-500/30"
+                        : "bg-cyan-50 border-cyan-500 text-cyan-700 ring-2 ring-cyan-500/20"
+                      : theme === "dark"
+                        ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700"
+                        : "bg-slate-200 border-slate-300 text-slate-600 hover:text-slate-900"
+                  }`}
+                  title="Security Settings"
+                >
+                  <Settings className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLock}
+                  aria-label="Lock Authenticator"
+                  className={`p-1.5 rounded-xl border transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
+                    theme === "dark"
+                      ? "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+                      : "bg-slate-200 border-slate-300 text-slate-600 hover:text-slate-900"
+                  }`}
+                  title="Lock Authenticator"
+                >
+                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </>
             )}
           </div>
         </header>
@@ -392,6 +445,21 @@ export const App: React.FC = () => {
             Close
           </button>
         </AccessibleDialog>
+
+        {/* Security Settings Modal */}
+        {isUnlocked && (
+          <SecuritySettingsModal
+            open={showSecuritySettings}
+            theme={theme}
+            authConfig={authConfig}
+            sessionKey={sessionKey}
+            autoLockPolicy={autoLockPolicy}
+            onClose={() => setShowSecuritySettings(false)}
+            onAutoLockPolicyChange={handleAutoLockPolicyChange}
+            onAuthConfigUpdated={(updatedConfig) => setAuthConfig(updatedConfig)}
+            onVaultRekeyed={handleVaultRekeyed}
+          />
+        )}
 
         {/* Content Container */}
         <main className="w-full py-1">
