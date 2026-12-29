@@ -26,13 +26,28 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
 
       - name: Run Biome Check
         run: bunx biome check .
+
+  test-shared-airgap:
+    name: 🧪 Shared Air-Gap Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Run Shared Air-Gap Unit Tests
+        run: bun run test
 
   rust-crypto-core:
     name: 🔒 Rust Cryptographic Tests & Cargo Check
@@ -91,7 +106,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Build Wasm Engine
         env:
@@ -101,7 +116,7 @@ jobs:
           wasm-pack build --target web --out-dir ../../src/wasm
 
       - name: Install Dependencies
-        run: bun install --frozen-lockfile || bun install
+        run: bun install --frozen-lockfile
 
       - name: Build Desktop Application (TypeScript & Vite)
         run: bun run build
@@ -116,12 +131,12 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install Mobile Dependencies
         run: |
           cd apps/mobile-android
-          bun install --frozen-lockfile || bun install
+          bun install --frozen-lockfile
 
       - name: Build Mobile Android Authenticator
         run: |

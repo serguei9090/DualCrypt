@@ -1,7 +1,10 @@
 import { Activity, Gauge, HardDrive, ShieldCheck, XCircle } from "lucide-react";
 import type React from "react";
+import { useEffect, useRef } from "react";
 import { formatBytes, formatThroughput } from "../../lib/utils";
 import type { ProgressPayload } from "../../types/ipc";
+import { useAnnounce } from "../ui/LiveAnnouncer";
+import { ProgressBar } from "../ui/ProgressBar";
 
 interface LiveCryptoProgressProps {
   progress: ProgressPayload;
@@ -14,6 +17,32 @@ export const LiveCryptoProgress: React.FC<LiveCryptoProgressProps> = ({
   fileName,
   onAbort,
 }) => {
+  const announce = useAnnounce();
+  const lastPhaseRef = useRef<string | null>(null);
+  const lastMilestoneRef = useRef<number>(0);
+
+  useEffect(() => {
+    const phaseChanged = progress.phase !== lastPhaseRef.current;
+    const clampedPct = Math.min(100, Math.max(0, progress.percentage));
+    const currentMilestone = Math.floor(clampedPct / 25) * 25;
+    const milestoneReached = currentMilestone >= 25 && currentMilestone > lastMilestoneRef.current;
+
+    if (phaseChanged) {
+      lastPhaseRef.current = progress.phase;
+      if (milestoneReached) {
+        lastMilestoneRef.current = currentMilestone;
+        announce(`${fileName}: ${progress.phase}, ${currentMilestone}% complete.`);
+      } else {
+        announce(`${fileName}: ${progress.phase}.`);
+      }
+    } else if (milestoneReached) {
+      lastMilestoneRef.current = currentMilestone;
+      announce(`${fileName}: ${currentMilestone}% complete.`);
+    }
+  }, [announce, fileName, progress.phase, progress.percentage]);
+
+  const roundedPercentage = Math.round(Math.min(100, Math.max(0, progress.percentage)));
+
   return (
     <section
       aria-label="Live Cryptographic Streaming Progress"
@@ -22,10 +51,10 @@ export const LiveCryptoProgress: React.FC<LiveCryptoProgressProps> = ({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400">
-            <Activity className="h-5 w-5 animate-pulse" />
+            <Activity className="h-5 w-5 animate-pulse" aria-hidden="true" />
           </div>
           <div>
-            <h4 className="text-sm font-bold text-slate-100">{fileName}</h4>
+            <h2 className="text-sm font-bold text-slate-100">{fileName}</h2>
             <span className="font-mono text-xs text-cyan-400">Phase: {progress.phase}</span>
           </div>
         </div>
@@ -35,31 +64,27 @@ export const LiveCryptoProgress: React.FC<LiveCryptoProgressProps> = ({
           onClick={onAbort}
           className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:outline-none"
         >
-          <XCircle className="h-4 w-4" /> Cancel & Zeroize RAM
+          <XCircle className="h-4 w-4" aria-hidden="true" /> Cancel & Zeroize RAM
         </button>
       </div>
 
       {/* Progress Bar */}
-      <div className="space-y-2" aria-live="polite">
+      <div className="space-y-2">
         <div className="flex justify-between font-mono text-xs text-slate-400">
           <span className="font-bold text-cyan-300">{progress.percentage.toFixed(1)}%</span>
           <span>
             {formatBytes(progress.bytes_processed)} / {formatBytes(progress.total_bytes)}
           </span>
         </div>
-        <div
-          role="progressbar"
-          aria-valuenow={Math.round(progress.percentage)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-label="Cryptographic operation progress"
+        <ProgressBar
+          value={roundedPercentage}
+          min={0}
+          max={100}
+          label="Cryptographic operation progress"
+          valueText={`${roundedPercentage}%`}
           className="h-3 w-full overflow-hidden rounded-full bg-slate-900 border border-slate-800"
-        >
-          <div
-            className="h-full bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 transition-all duration-150"
-            style={{ width: `${Math.min(100, Math.max(0, progress.percentage))}%` }}
-          />
-        </div>
+          barClassName="h-full bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 transition-all duration-150"
+        />
       </div>
 
       {/* Telemetry Metrics */}

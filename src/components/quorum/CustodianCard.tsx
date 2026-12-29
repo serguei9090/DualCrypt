@@ -37,6 +37,8 @@ import {
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
 import type { AuthType } from "../../types/container";
+import { AlertBanner } from "../ui/AlertBanner";
+import { useAnnounce } from "../ui/LiveAnnouncer";
 
 export type AuthMethod = AuthType;
 
@@ -68,6 +70,7 @@ interface CustodianCardProps {
   }) => void;
   onEdit?: () => void;
   onAirGapClick?: (custodianId: number) => void;
+  onOpenSettings?: (section?: "hardware" | "smtp") => void;
 }
 
 export const CustodianCard: React.FC<CustodianCardProps> = ({
@@ -84,7 +87,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   onUpdateSetup,
   onEdit,
   onAirGapClick,
+  onOpenSettings,
 }) => {
+  const announce = useAnnounce();
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
     authType === ("postquantum" as unknown) ? "pqc" : authType,
   );
@@ -195,12 +200,18 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     try {
       const tokens = await listHardwareTokens();
       setDetectedTokens(tokens);
+      announce(
+        tokens.length > 0
+          ? `Hardware token detected: ${tokens[0].product_name}.`
+          : "No hardware token detected.",
+      );
     } catch {
       setDetectedTokens([]);
+      announce("No hardware token detected.");
     } finally {
       setIsScanningTokens(false);
     }
-  }, []);
+  }, [announce]);
 
   useEffect(() => {
     if (selectedMethod === "yubikey") {
@@ -558,6 +569,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
       }
       clearCopyFeedback();
       setCopied(true);
+      announce("Custodian passphrase copied to clipboard.");
       copyTimeoutRef.current = setTimeout(() => {
         setCopied(false);
         copyTimeoutRef.current = null;
@@ -638,9 +650,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                 {mode === "encrypt_setup" ? currentLabel : label}
               </h4>
             )}
-            <span className="text-[11px] text-slate-400 font-mono">
-              Custodian Quadrant #{custodianId}
-            </span>
+            <span className="text-[11px] text-slate-400 font-mono">Custodian #{custodianId}</span>
           </div>
         </div>
 
@@ -795,6 +805,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         <input
                           id={`passphrase-input-${custodianId}`}
                           type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           placeholder="Set custodian passphrase..."
                           value={passphrase}
                           onChange={(e) => {
@@ -819,14 +831,14 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         />
                         <button
                           type="button"
-                          aria-label="Toggle passphrase visibility"
+                          aria-label={showPassword ? "Hide passphrase" : "Show passphrase"}
                           onClick={() => setShowPassword(!showPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           {showPassword ? (
-                            <EyeOff className="h-4 w-4" />
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
                         </button>
                       </div>
@@ -883,6 +895,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         <input
                           id={`passphrase-confirm-${custodianId}`}
                           type={showConfirmPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           aria-label="Confirm custodian passphrase..."
                           placeholder="Confirm custodian passphrase..."
                           value={confirmPassphrase}
@@ -907,14 +921,18 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         />
                         <button
                           type="button"
-                          aria-label="Toggle confirm passphrase visibility"
+                          aria-label={
+                            showConfirmPassword
+                              ? "Hide confirm passphrase"
+                              : "Show confirm passphrase"
+                          }
                           onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           {showConfirmPassword ? (
-                            <EyeOff className="h-4 w-4" />
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
                         </button>
                       </div>
@@ -966,6 +984,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       <div className="relative">
                         <input
                           type={showPassword ? "text" : "password"}
+                          autoComplete="new-password"
+                          data-lpignore="true"
                           placeholder="Enter custodian passphrase to unlock share..."
                           value={passphrase}
                           onChange={(e) => setPassphrase(e.target.value)}
@@ -974,13 +994,14 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         />
                         <button
                           type="button"
+                          aria-label={showPassword ? "Hide passphrase" : "Show passphrase"}
                           onClick={() => setShowPassword(!showPassword)}
                           className="absolute right-3 top-2.5 text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           {showPassword ? (
-                            <EyeOff className="h-4 w-4" />
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
-                            <Eye className="h-4 w-4" />
+                            <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
                         </button>
                       </div>
@@ -1009,8 +1030,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         Exportable Key File (.dkey)
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        An armored `.dkey` file will be generated for this custodian upon
-                        encryption.
+                        An armored <code className="font-mono text-slate-300">.dkey</code> file will
+                        be generated for this custodian upon encryption.
                       </p>
                       <button
                         type="button"
@@ -1046,6 +1067,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           <div className="flex gap-2">
                             <input
                               type="password"
+                              autoComplete="new-password"
+                              data-lpignore="true"
                               value={keyFilePin}
                               onChange={(e) => setKeyFilePin(e.target.value)}
                               onKeyDown={(e) => e.key === "Enter" && handleUnlockPinProtectedKey()}
@@ -1064,7 +1087,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pinError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pinError}</p>
+                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                          {pinError}
+                        </AlertBanner>
                       )}
                     </div>
                   )}
@@ -1122,13 +1147,24 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                         </div>
                         <p className="text-[11px] text-slate-400">
                           Please insert your physical YubiKey into a USB port, or enable Simulator
-                          Mode in the Settings tab.
+                          Mode in Settings. Your current session will remain intact.
                         </p>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenSettings("hardware")}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-950/40 text-amber-300 hover:bg-amber-500/15 hover:text-amber-200 text-[11px] font-semibold transition-colors cursor-pointer focus-visible:ring-1 focus-visible:ring-amber-400 focus-visible:outline-none"
+                          >
+                            Open Hardware Settings
+                          </button>
+                        )}
                       </div>
                     )}
 
                     {hardwareError && (
-                      <p className="text-[11px] text-rose-400 font-mono">{hardwareError}</p>
+                      <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                        {hardwareError}
+                      </AlertBanner>
                     )}
                   </div>
                 </div>
@@ -1184,7 +1220,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           </p>
                           <p className="text-[11px] text-slate-400">
                             A fresh NIST FIPS 203 ML-KEM-768 keypair will be generated
-                            automatically. You will receive the `.pqc` private key on completion.
+                            automatically. You will receive the{" "}
+                            <code className="font-mono text-slate-300">.pqc</code> private key on
+                            completion.
                           </p>
                           <button
                             type="button"
@@ -1254,7 +1292,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pqcError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pqcError}</p>
+                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                          {pqcError}
+                        </AlertBanner>
                       )}
                     </div>
                   ) : (
@@ -1311,6 +1351,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           <div className="flex gap-2">
                             <input
                               type="password"
+                              autoComplete="new-password"
+                              data-lpignore="true"
                               value={keyFilePin}
                               onChange={(e) => setKeyFilePin(e.target.value)}
                               onKeyDown={(e) =>
@@ -1331,7 +1373,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                       )}
 
                       {pqcError && (
-                        <p className="text-[11px] text-rose-400 font-mono">{pqcError}</p>
+                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                          {pqcError}
+                        </AlertBanner>
                       )}
                     </div>
                   )}

@@ -39,20 +39,20 @@ export const ThresholdMeter: React.FC<ThresholdMeterProps> = ({
             )}
           >
             {!isEncryptSetup && isComplete ? (
-              <Unlock className="h-6 w-6 animate-pulse" />
+              <Unlock className="h-6 w-6 animate-pulse" aria-hidden="true" />
             ) : (
-              <Lock className="h-6 w-6" />
+              <Lock className="h-6 w-6" aria-hidden="true" />
             )}
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-slate-100">
+              <h2 className="text-sm font-bold text-slate-100">
                 {isEncryptSetup
                   ? "Custodian Setup Progress"
                   : isComplete
                     ? "Quorum Threshold Satisfied"
                     : "Quorum Threshold Required"}
-              </h3>
+              </h2>
               <span
                 className={cn(
                   "font-mono text-xs px-2 py-0.5 rounded-full border font-semibold",

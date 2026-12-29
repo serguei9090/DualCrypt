@@ -32,8 +32,14 @@ Before submitting a Pull Request, verify that you have satisfied all items:
 
 ## 🎨 Code Style & Quality Pipelines
 
-### JavaScript & TypeScript (Biome)
-* **Lockfile-Pinned Execution**: Biome is pinned in `package.json` and `bun.lock` to match `biome.json`. Install dependencies with `bun install --frozen-lockfile` and invoke Biome via `bun run` or `bunx` rather than a globally installed binary.
+### JavaScript & TypeScript (Bun & Biome)
+* **Pinned Bun Version & Frozen Lockfiles**: The repository pins Bun to `1.2.14` in `.bun-version` across all CI and release workflows. Install dependencies locally using strict frozen lockfiles to match CI:
+  ```bash
+  bun install --frozen-lockfile
+  bun --cwd apps/mobile-android install --frozen-lockfile
+  ```
+  If you intentionally change dependencies in `package.json` or `apps/mobile-android/package.json`, regenerate the corresponding `bun.lock` with the pinned Bun version before opening a pull request.
+* **Lockfile-Pinned Execution**: Biome is pinned in `package.json` and `bun.lock` to match `biome.json`. Invoke Biome via `bun run` or `bunx` rather than a globally installed binary.
 * **Read-Only CI Parity Check**:
   ```bash
   bun run lint:check

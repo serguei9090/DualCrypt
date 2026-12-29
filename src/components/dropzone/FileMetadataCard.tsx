@@ -179,6 +179,7 @@ export const FileMetadataCard: React.FC<FileMetadataCardProps> = ({ metadata, fi
 
       {metadata.signature_block && (
         <div
+          role={sigInvalid ? "alert" : undefined}
           className={`rounded-xl border p-3.5 flex items-center justify-between ${
             sigValid
               ? "border-purple-500/30 bg-purple-950/20"
@@ -216,11 +217,11 @@ export const FileMetadataCard: React.FC<FileMetadataCardProps> = ({ metadata, fi
                   </span>
                 ) : sigInvalid ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/40 px-2 py-0.5 text-[10px] font-mono text-rose-300 font-semibold">
-                    <XCircle className="h-3 w-3" /> Signature Invalid
+                    <XCircle className="h-3 w-3" /> FIPS 204 Signature Invalid / Tampered
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-[10px] font-mono text-amber-300 font-semibold">
-                    <ShieldAlert className="h-3 w-3" /> Unverified
+                    <ShieldAlert className="h-3 w-3" /> Signature Unverified
                   </span>
                 )}
               </div>
@@ -229,7 +230,7 @@ export const FileMetadataCard: React.FC<FileMetadataCardProps> = ({ metadata, fi
                   ? "Cryptographically signed with NIST FIPS 204 ML-DSA-65 (Anti-Tamper Verified)"
                   : sigInvalid
                     ? "NIST FIPS 204 ML-DSA-65 verification failed — header may have been tampered with"
-                    : "Signature block present, but cryptographic verification status is unavailable"}
+                    : "Signature block present, but cryptographic verification could not run"}
               </p>
             </div>
           </div>

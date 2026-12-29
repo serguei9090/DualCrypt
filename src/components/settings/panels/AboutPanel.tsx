@@ -15,14 +15,17 @@ import {
 import type React from "react";
 import { useState } from "react";
 import { IconButton } from "../../ui/IconButton";
+import { useAnnounce } from "../../ui/LiveAnnouncer";
 
 export const AboutPanel: React.FC = () => {
+  const announce = useAnnounce();
   const [copiedEmail, setCopiedEmail] = useState(false);
   const supportEmail = "serguei@aiopsforge.com";
 
   const handleCopyEmail = () => {
     navigator.clipboard.writeText(supportEmail);
     setCopiedEmail(true);
+    announce(`Support email ${supportEmail} copied to clipboard.`);
     setTimeout(() => setCopiedEmail(false), 2000);
   };
 
@@ -77,8 +80,8 @@ export const AboutPanel: React.FC = () => {
               <span>🔐 Multi-Party Custody (SSS)</span>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Shamir&apos;s Secret Sharing over $GF(256)$ with flexible $k$-of-$n$ quorums. No
-              single party can reconstruct or decrypt the data in isolation.
+              Shamir&apos;s Secret Sharing over GF(256) with flexible k-of-n quorums. No single
+              party can reconstruct or decrypt the data in isolation.
             </p>
           </div>
 

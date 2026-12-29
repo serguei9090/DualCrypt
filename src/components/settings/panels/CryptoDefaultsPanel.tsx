@@ -2,6 +2,7 @@ import { KeyRound, Shield, Sliders } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 import { FormField } from "../../ui/FormField";
+import { OptionGroup, OptionGroupItem } from "../../ui/OptionGroup";
 
 export const CryptoDefaultsPanel: React.FC = () => {
   const [defaultCipher, setDefaultCipher] = useState<"aes" | "xchacha">("aes");
@@ -13,7 +14,7 @@ export const CryptoDefaultsPanel: React.FC = () => {
     <div className="space-y-6">
       <div className="border-b border-slate-800 pb-4">
         <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">
-          <Sliders className="h-5 w-5 text-cyan-400" />
+          <Sliders className="h-5 w-5 text-cyan-400" aria-hidden="true" />
           <span>Cryptographic Defaults & Security Policies</span>
         </h3>
         <p className="text-xs text-slate-400 mt-1">
@@ -24,19 +25,26 @@ export const CryptoDefaultsPanel: React.FC = () => {
       <div className="space-y-4">
         {/* Cipher Suite Selection */}
         <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-5 space-y-3">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+          <h4
+            id="default-cipher-heading"
+            className="text-xs font-bold uppercase tracking-wider text-slate-300"
+          >
             Default Symmetric AEAD Cipher
           </h4>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setDefaultCipher("aes")}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                defaultCipher === "aes"
-                  ? "bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
-                  : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
-              }`}
+          <OptionGroup
+            value={defaultCipher}
+            onValueChange={setDefaultCipher}
+            ariaLabelledBy="default-cipher-heading"
+            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+          >
+            <OptionGroupItem
+              value="aes"
+              indicator="badge"
+              indicatorClassName="mt-2 text-cyan-300"
+              className="p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+              activeClassName="bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
+              inactiveClassName="bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
             >
               <div className="text-xs font-bold text-cyan-400 mb-1">
                 AES-256-GCM (Hardware Accelerated)
@@ -44,16 +52,15 @@ export const CryptoDefaultsPanel: React.FC = () => {
               <p className="text-[11px] text-slate-400">
                 AES-NI hardware accelerated on modern Intel/AMD/ARM CPUs. Highest throughput.
               </p>
-            </button>
+            </OptionGroupItem>
 
-            <button
-              type="button"
-              onClick={() => setDefaultCipher("xchacha")}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none ${
-                defaultCipher === "xchacha"
-                  ? "bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
-                  : "bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
-              }`}
+            <OptionGroupItem
+              value="xchacha"
+              indicator="badge"
+              indicatorClassName="mt-2 text-cyan-300"
+              className="p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+              activeClassName="bg-slate-800/90 border-cyan-500 text-slate-100 shadow-md shadow-cyan-500/10"
+              inactiveClassName="bg-slate-900/40 border-slate-800 text-slate-400 hover:border-slate-700"
             >
               <div className="text-xs font-bold text-cyan-400 mb-1">
                 XChaCha20-Poly1305 (Extended Nonce)
@@ -62,8 +69,8 @@ export const CryptoDefaultsPanel: React.FC = () => {
                 192-bit extended nonce cipher. Immune to nonce collision attacks in high-volume
                 pipelines.
               </p>
-            </button>
-          </div>
+            </OptionGroupItem>
+          </OptionGroup>
         </div>
 
         {/* Quorum Defaults */}
@@ -121,8 +128,7 @@ export const CryptoDefaultsPanel: React.FC = () => {
             <span className="font-bold text-emerald-400">Zero-Trust Memory Hygiene Guarantee</span>
             <p className="text-slate-400 leading-relaxed">
               All master keys, reconstructed secret shares, and intermediate cryptographic buffers
-              implement <code className="text-emerald-300 font-mono">ZeroizeOnDrop</code> and are
-              purged from physical RAM immediately upon job termination.
+              are automatically wiped from memory immediately when a job finishes.
             </p>
           </div>
         </div>

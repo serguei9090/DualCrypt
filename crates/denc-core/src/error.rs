@@ -56,6 +56,12 @@ pub enum DencError {
         current_time: u64,
     },
 
+    #[error("Author ML-DSA-65 signature verification failed: container header is forged or tampered")]
+    InvalidSignature,
+
+    #[error("Custodian ID mismatch: credential specifies custodian {expected}, but share belongs to custodian {actual}")]
+    CustodianIdMismatch { expected: u8, actual: u8 },
+
     #[error("General error: {0}")]
     Custom(String),
 }

@@ -20,6 +20,7 @@ export interface EncryptCustodianRequest {
 
 export interface StartEncryptRequest {
   input_path: string;
+  input_paths?: string[];
   output_path: string;
   cipher: string;
   threshold_k: number;

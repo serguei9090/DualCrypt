@@ -26,14 +26,23 @@ import { LiveCryptoProgress } from "./components/execution/LiveCryptoProgress";
 import { AuditHistoryView } from "./components/history/AuditHistoryView";
 import { Header } from "./components/layout/Header";
 import { type ActiveTab, TabNav } from "./components/layout/TabNav";
+import { BulkKeyfileDropzone } from "./components/quorum/BulkKeyfileDropzone";
 import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
+import { AlertBanner } from "./components/ui/AlertBanner";
+import { StatusMessage } from "./components/ui/StatusMessage";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { isCryptoRuntimeReady, useRuntimeCapabilities } from "./lib/capabilities";
 import { logAuditEvent } from "./lib/historyStore";
+import {
+  type BulkKeyfileRoutingSummary,
+  hasKeyfileCustodians,
+  isKeyfilePath,
+  resolveBulkKeyfileRoute,
+} from "./lib/keyfileRouting";
 import {
   checkPathCollision,
   executeDecryption,
@@ -42,6 +51,7 @@ import {
   getLaunchFile,
   inspectDencFile,
   isTauriEnvironment,
+  parseKeyFile,
 } from "./lib/tauri";
 import { cn, formatBytes } from "./lib/utils";
 import type {
@@ -99,6 +109,8 @@ export const App: React.FC = () => {
   const [airGapModalCustodian, setAirGapModalCustodian] = useState<CustodianDescriptorInfo | null>(
     null,
   );
+  const [bulkDropSummary, setBulkDropSummary] = useState<BulkKeyfileRoutingSummary | null>(null);
+  const [isProcessingBulkDrop, setIsProcessingBulkDrop] = useState(false);
 
   // Collision Resolution State (Decrypt mode)
   const [collisionState, setCollisionState] = useState<{
@@ -157,6 +169,19 @@ export const App: React.FC = () => {
   const [errorTab, setErrorTab] = useState<"encrypt" | "decrypt" | null>(null);
   const launchCheckedRef = useRef(false);
 
+  // Prevent accidental window/tab close while a cryptographic stream is running
+  useEffect(() => {
+    if (!job.isRunning) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [job.isRunning]);
+
   const handleGenerateAuthorKey = async () => {
     if (!isCryptoReady) return;
     setIsGeneratingAuthorKey(true);
@@ -196,6 +221,7 @@ export const App: React.FC = () => {
       setDecryptFileSize(size || null);
       setDecryptRawFile(fileObj || null);
       setDecryptCompletionData(null);
+      setBulkDropSummary(null);
       job.setError(null);
       setErrorTab(null);
 
@@ -371,6 +397,14 @@ export const App: React.FC = () => {
   ) => {
     if (!decryptFilePath || !decryptFileName) return;
 
+    if (containerMetadata?.signature_block && containerMetadata.is_signature_valid === false) {
+      setErrorTab("decrypt");
+      job.setError(
+        "Decryption blocked: NIST FIPS 204 ML-DSA-65 author signature verification failed. This container header may be forged or tampered.",
+      );
+      return;
+    }
+
     try {
       setActiveJobTab("decrypt");
       setErrorTab(null);
@@ -444,6 +478,10 @@ export const App: React.FC = () => {
         decryptedFilename: restoredName,
       });
 
+      const isVerifiedAuthorSignature = Boolean(
+        containerMetadata?.signature_block && containerMetadata?.is_signature_valid === true,
+      );
+
       logAuditEvent({
         action: "decrypt",
         filename: decryptFileName,
@@ -453,8 +491,10 @@ export const App: React.FC = () => {
         thresholdK: decryptQuorum.thresholdK,
         cipherSuite: decryptQuorum.cipher,
         classification: containerMetadata?.manifest?.classification,
-        authorSigned: !!containerMetadata?.signature_block,
-        authorLabel: containerMetadata?.signature_block?.author_label,
+        authorSigned: isVerifiedAuthorSignature,
+        authorLabel: isVerifiedAuthorSignature
+          ? containerMetadata?.signature_block?.author_label
+          : undefined,
         status: "completed",
       });
     } catch (err) {
@@ -467,6 +507,14 @@ export const App: React.FC = () => {
   // Execute Decryption Entrypoint (with collision detection)
   const handleStartDecryption = async () => {
     if (!isCryptoReady || !decryptFilePath || !decryptFileName) return;
+
+    if (containerMetadata?.signature_block && containerMetadata.is_signature_valid === false) {
+      setErrorTab("decrypt");
+      job.setError(
+        "Decryption blocked: NIST FIPS 204 ML-DSA-65 author signature verification failed. This container header may be forged or tampered.",
+      );
+      return;
+    }
 
     const isDirectoryPayload = !!containerMetadata?.manifest?.is_directory;
     const baseFolderName =
@@ -583,6 +631,107 @@ export const App: React.FC = () => {
     }
   };
 
+  const processBulkKeyfileEntries = useCallback(
+    async (entries: Array<{ fileName: string; filePath: string; rawContent?: string }>) => {
+      if (entries.length === 0) return;
+      setIsProcessingBulkDrop(true);
+      const summary: BulkKeyfileRoutingSummary = {
+        verified: [],
+        pinPending: [],
+        rejected: [],
+      };
+      const verifiedInBatch = new Set<number>();
+
+      try {
+        for (const entry of entries) {
+          if (!isKeyfilePath(entry.fileName)) {
+            summary.rejected.push({
+              fileName: entry.fileName,
+              reason: "Unsupported file type (expected .dkey, .pqc, .key, or .json).",
+            });
+            continue;
+          }
+
+          try {
+            const parsed = await parseKeyFile(entry.filePath, undefined, entry.rawContent);
+            const route = resolveBulkKeyfileRoute(
+              parsed,
+              decryptQuorum.custodians,
+              entry.fileName,
+              verifiedInBatch,
+            );
+
+            if (route.status === "rejected") {
+              summary.rejected.push({
+                fileName: entry.fileName,
+                reason: route.reason,
+              });
+              continue;
+            }
+
+            if (route.status === "pin_pending") {
+              summary.pinPending.push({
+                fileName: entry.fileName,
+                custodianId: route.custodian.custodianId,
+                custodianLabel: route.custodian.label,
+                isPqc: route.isPqc,
+              });
+              continue;
+            }
+
+            decryptQuorum.handleCredentialSubmit({
+              custodianId: route.custodian.custodianId,
+              keyFileContent: route.keyFileContent,
+              pqcPrivateKeyBase64: route.pqcPrivateKeyBase64,
+              authType: route.authType,
+            });
+            verifiedInBatch.add(route.custodian.custodianId);
+            summary.verified.push({
+              fileName: entry.fileName,
+              custodianId: route.custodian.custodianId,
+              custodianLabel: route.custodian.label,
+              isPqc: route.authType === "pqc",
+            });
+          } catch (err) {
+            summary.rejected.push({
+              fileName: entry.fileName,
+              reason: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      } finally {
+        setBulkDropSummary(summary);
+        setIsProcessingBulkDrop(false);
+      }
+    },
+    [decryptQuorum],
+  );
+
+  const handleBulkKeyfilePaths = useCallback(
+    async (paths: string[]) => {
+      const entries = paths.map((p) => ({
+        filePath: p,
+        fileName: p.split(/[\\/]/).pop() || p,
+      }));
+      await processBulkKeyfileEntries(entries);
+    },
+    [processBulkKeyfileEntries],
+  );
+
+  const handleBulkKeyfileFiles = useCallback(
+    async (files: File[]) => {
+      const entries = await Promise.all(
+        files.map(async (f) => ({
+          filePath: f.name,
+          fileName: f.name,
+          rawContent: isKeyfilePath(f.name) ? await f.text() : undefined,
+        })),
+      );
+      await processBulkKeyfileEntries(entries);
+    },
+    [processBulkKeyfileEntries],
+  );
+
   const handleResetDecrypt = () => {
     setDecryptFilePath(null);
     setDecryptFileName(null);
@@ -591,6 +740,7 @@ export const App: React.FC = () => {
     setContainerMetadata(null);
     setDecryptCompletionData(null);
     setAirGapModalCustodian(null);
+    setBulkDropSummary(null);
     setCollisionState({
       isOpen: false,
       targetPath: "",
@@ -614,13 +764,15 @@ export const App: React.FC = () => {
       : encryptFileName || "Active Payload";
 
   const showErrorBanner = !!job.error && (!errorTab || errorTab === activeTab);
+  const isDecryptSignatureInvalid = Boolean(
+    containerMetadata?.signature_block && containerMetadata.is_signature_valid === false,
+  );
 
   return (
     <div className="min-h-screen bg-[#080b13] text-slate-100 cyber-grid flex flex-col font-sans">
       <Header activeTab={activeTab} onTabChange={handleTabChange} disabled={job.isRunning} />
       <TabNav
         activeTab={activeTab}
-        onTabChange={handleTabChange}
         unsavedEncryptSharesCount={unsavedEncryptSharesCount}
         disabled={job.isRunning}
       />
@@ -629,12 +781,12 @@ export const App: React.FC = () => {
         {/* Browser WebAssembly Runtime Notice Strip */}
         {!capabilities.isDesktop &&
           (capabilities.wasmStatus === "error" || isRetryingWasm ? (
-            <div
-              role="alert"
-              className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
+            <AlertBanner className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start sm:items-center gap-2.5 text-xs text-rose-200">
-                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5 sm:mt-0" />
+                <AlertTriangle
+                  className="h-4 w-4 text-rose-400 shrink-0 mt-0.5 sm:mt-0"
+                  aria-hidden="true"
+                />
                 <span>
                   {isRetryingWasm ? (
                     <>
@@ -676,7 +828,7 @@ export const App: React.FC = () => {
                   <span>{isRetryingWasm ? "Retrying..." : "Retry Initialization"}</span>
                 </button>
               </div>
-            </div>
+            </AlertBanner>
           ) : (
             <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
               <p className="text-[11px] text-slate-300 truncate">
@@ -703,7 +855,7 @@ export const App: React.FC = () => {
 
         {/* Error Alert */}
         {showErrorBanner && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
+          <AlertBanner className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
             <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
             <div className="flex-1 font-mono">{job.error}</div>
             <button
@@ -716,7 +868,7 @@ export const App: React.FC = () => {
             >
               Dismiss
             </button>
-          </div>
+          </AlertBanner>
         )}
 
         {/* Live Streaming Execution */}
@@ -1015,15 +1167,23 @@ export const App: React.FC = () => {
 
                             <div className="space-y-1">
                               <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                                <span>ML-DSA-65 Private Signing Key (Base64 Seed)</span>
+                                <label htmlFor="author-signing-key-input">
+                                  ML-DSA-65 Private Signing Key (Base64 Seed)
+                                </label>
                                 {authorSigningKeyBase64 && (
-                                  <span className="text-emerald-400 flex items-center gap-1">
+                                  <StatusMessage
+                                    as="span"
+                                    className="text-emerald-400 flex items-center gap-1"
+                                  >
                                     <ShieldCheck className="h-3 w-3" /> Key Loaded
-                                  </span>
+                                  </StatusMessage>
                                 )}
                               </div>
                               <input
+                                id="author-signing-key-input"
                                 type="password"
+                                autoComplete="new-password"
+                                data-lpignore="true"
                                 value={authorSigningKeyBase64}
                                 onChange={(e) => setAuthorSigningKeyBase64(e.target.value)}
                                 placeholder="Paste 32-byte Base64 ML-DSA Seed or click generate above..."
@@ -1095,7 +1255,7 @@ export const App: React.FC = () => {
                         isUnlocked={decryptQuorum.isQuorumMet}
                       />
 
-                      <div className="space-y-2">
+                      <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                             Custodian Quorum Authorization
@@ -1106,9 +1266,19 @@ export const App: React.FC = () => {
                           </span>
                         </div>
 
+                        {hasKeyfileCustodians(decryptQuorum.custodians) && (
+                          <BulkKeyfileDropzone
+                            onPathsSelected={handleBulkKeyfilePaths}
+                            onFilesSelected={handleBulkKeyfileFiles}
+                            summary={bulkDropSummary}
+                            isProcessing={isProcessingBulkDrop}
+                          />
+                        )}
+
                         <CustodianGrid
                           custodians={decryptQuorum.custodians}
                           mode="decrypt_unlock"
+                          resetKey={decryptQuorum.resetKey}
                           onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
                           onAirGapClick={(id) => {
                             const c = containerMetadata?.custodians.find(
@@ -1150,22 +1320,35 @@ export const App: React.FC = () => {
                       <div className="pt-2">
                         <button
                           type="button"
-                          disabled={!decryptQuorum.isQuorumMet || !isCryptoReady}
+                          disabled={
+                            !decryptQuorum.isQuorumMet ||
+                            !isCryptoReady ||
+                            isDecryptSignatureInvalid
+                          }
                           onClick={handleStartDecryption}
                           className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
                         >
                           {!isCryptoReady && capabilities.wasmStatus === "loading" ? (
-                            <RefreshCw className="h-4 w-4 animate-spin" />
+                            <>
+                              <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                              <span>Initializing WebAssembly Core...</span>
+                            </>
+                          ) : !isCryptoReady && capabilities.wasmStatus === "error" ? (
+                            <>
+                              <Unlock className="h-4 w-4" aria-hidden="true" />
+                              <span>WebAssembly Core Unavailable — Retry Above to Decrypt</span>
+                            </>
+                          ) : isDecryptSignatureInvalid ? (
+                            <>
+                              <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                              <span>Decryption Blocked — Invalid Author Signature</span>
+                            </>
                           ) : (
-                            <Unlock className="h-4 w-4" />
+                            <>
+                              <Unlock className="h-4 w-4" aria-hidden="true" />
+                              <span>Reconstruct Key & Decrypt File</span>
+                            </>
                           )}
-                          <span>
-                            {!isCryptoReady && capabilities.wasmStatus === "loading"
-                              ? "Initializing WebAssembly Core..."
-                              : !isCryptoReady && capabilities.wasmStatus === "error"
-                                ? "WebAssembly Core Unavailable — Retry Above to Decrypt"
-                                : "Reconstruct Key & Decrypt File"}
-                          </span>
                         </button>
                       </div>
                     </>

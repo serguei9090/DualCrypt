@@ -195,3 +195,21 @@ export class AirGapFrameCollector<T = AirGapPayload> {
     };
   }
 }
+
+export {
+  computeSquareCropRegion,
+  createQrScanLoopState,
+  hasCollectorProgressChanged,
+  QR_SCAN_INTERVAL_MS,
+  QR_SCAN_MAX_DIMENSION,
+  type QrDecodeFn,
+  type QrScanLoopState,
+  type RunQrScanStepOptions,
+  type RunQrScanStepResult,
+  runQrScanStep,
+  type ScanCanvasContext2DLike,
+  type ScanCanvasLike,
+  type ScanImageDataLike,
+  type ScanVideoSource,
+  type SquareCropRegion,
+} from "./scanLoop";

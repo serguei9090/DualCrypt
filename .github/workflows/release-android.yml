@@ -34,12 +34,12 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version-file: .bun-version
 
       - name: Install Dependencies & Build Web Assets
         run: |
           cd apps/mobile-android
-          bun install --frozen-lockfile || bun install
+          bun install --frozen-lockfile
           bun run build
           bunx cap sync android
 
@@ -83,12 +83,18 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          REL_TAG: ${{ inputs.release_tag || github.ref_name || 'v0.5.1' }}
         run: |
+          TAG_REGEX='^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
+          if [[ ! "${REL_TAG:-}" =~ $TAG_REGEX ]]; then
+            echo "::error::Invalid release tag format. Expected a semver tag matching ${TAG_REGEX} (e.g. v0.5.5 or v1.2.3-rc.1)." >&2
+            exit 1
+          fi
+          VERSION="${REL_TAG#v}"
+
           mkdir -p dist-android
           APKSIGNER=$(find $ANDROID_SDK_ROOT/build-tools/ -name apksigner | sort -V | tail -n 1)
           ZIPALIGN=$(find $ANDROID_SDK_ROOT/build-tools/ -name zipalign | sort -V | tail -n 1)
-          REL_TAG="${{ github.ref_name || inputs.release_tag || 'v0.5.1' }}"
-          VERSION="${REL_TAG#v}"
 
           # 1. Align and Sign APK with v1, v2, v3, and v4 signatures
           RAW_APK=$(find apps/mobile-android/android/app/build/outputs/apk/release/ -type f -name "*.apk" | head -n 1)
@@ -108,10 +114,17 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Verify Android Cryptographic Signatures
+        env:
+          REL_TAG: ${{ inputs.release_tag || github.ref_name || 'v0.5.1' }}
         run: |
-          APKSIGNER=$(find $ANDROID_SDK_ROOT/build-tools/ -name apksigner | sort -V | tail -n 1)
-          REL_TAG="${{ github.ref_name || inputs.release_tag || 'v0.5.1' }}"
+          TAG_REGEX='^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
+          if [[ ! "${REL_TAG:-}" =~ $TAG_REGEX ]]; then
+            echo "::error::Invalid release tag format. Expected a semver tag matching ${TAG_REGEX} (e.g. v0.5.5 or v1.2.3-rc.1)." >&2
+            exit 1
+          fi
           VERSION="${REL_TAG#v}"
+
+          APKSIGNER=$(find $ANDROID_SDK_ROOT/build-tools/ -name apksigner | sort -V | tail -n 1)
           echo "=== APK Cryptographic Signature Verification ==="
           $APKSIGNER verify --verbose --print-certs "dist-android/DualCrypt.Enterprise_${VERSION}.apk"
           echo "=== AAB Cryptographic Signature Verification ==="

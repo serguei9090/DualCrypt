@@ -87,23 +87,11 @@ pub fn encrypt_pqc_keyfile_with_pin(
     label: &str,
     pin: &str,
 ) -> Result<EncryptedPqcKeyFile, DencError> {
-    let salt = crate::kdf::generate_salt();
-    let mut key = crate::kdf::derive_key_argon2id(pin.as_bytes(), &salt)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    key.zeroize();
-
-    let mut nonce = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce);
-
-    let encrypted_private_key = cipher
-        .encrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: keypair.private_key_base64.as_bytes(),
-                aad: &salt,
-            },
-        )
-        .map_err(|_| DencError::Custom("Failed to encrypt PQC private key with PIN".to_string()))?;
+    let (salt, nonce, encrypted_private_key) = crate::kdf::encrypt_bytes_with_pin(
+        keypair.private_key_base64.as_bytes(),
+        pin,
+        "Failed to encrypt PQC private key with PIN",
+    )?;
 
     Ok(EncryptedPqcKeyFile {
         algorithm: keypair.algorithm.clone(),
@@ -122,19 +110,13 @@ pub fn decrypt_pqc_keyfile_with_pin(
     enc_file: &EncryptedPqcKeyFile,
     pin: &str,
 ) -> Result<String, DencError> {
-    let mut key = crate::kdf::derive_key_argon2id(pin.as_bytes(), &enc_file.salt)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    key.zeroize();
-
-    let decrypted_bytes = cipher
-        .decrypt(
-            Nonce::from_slice(&enc_file.nonce),
-            Payload {
-                msg: &enc_file.encrypted_private_key,
-                aad: &enc_file.salt,
-            },
-        )
-        .map_err(|_| DencError::Custom("Invalid PIN for Post-Quantum key".to_string()))?;
+    let decrypted_bytes = crate::kdf::decrypt_bytes_with_pin(
+        &enc_file.encrypted_private_key,
+        &enc_file.salt,
+        &enc_file.nonce,
+        pin,
+        "Invalid PIN for Post-Quantum key",
+    )?;
 
     String::from_utf8(decrypted_bytes)
         .map_err(|e| DencError::Custom(format!("Corrupted private key UTF-8: {}", e)))
@@ -371,25 +353,11 @@ pub fn encrypt_dsa_keyfile_with_pin(
     author_label: &str,
     pin: &str,
 ) -> Result<EncryptedMlDsaKeyFile, DencError> {
-    let salt = crate::kdf::generate_salt();
-    let mut key = crate::kdf::derive_key_argon2id(pin.as_bytes(), &salt)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    key.zeroize();
-
-    let mut nonce = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce);
-
-    let encrypted_private_key = cipher
-        .encrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: keypair.private_key_base64.as_bytes(),
-                aad: &salt,
-            },
-        )
-        .map_err(|_| {
-            DencError::Custom("Failed to encrypt ML-DSA private key with PIN".to_string())
-        })?;
+    let (salt, nonce, encrypted_private_key) = crate::kdf::encrypt_bytes_with_pin(
+        keypair.private_key_base64.as_bytes(),
+        pin,
+        "Failed to encrypt ML-DSA private key with PIN",
+    )?;
 
     Ok(EncryptedMlDsaKeyFile {
         algorithm: keypair.algorithm.clone(),
@@ -407,21 +375,13 @@ pub fn decrypt_dsa_keyfile_with_pin(
     enc_file: &EncryptedMlDsaKeyFile,
     pin: &str,
 ) -> Result<String, DencError> {
-    let mut key = crate::kdf::derive_key_argon2id(pin.as_bytes(), &enc_file.salt)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
-    key.zeroize();
-
-    let decrypted = cipher
-        .decrypt(
-            Nonce::from_slice(&enc_file.nonce),
-            Payload {
-                msg: &enc_file.encrypted_private_key,
-                aad: &enc_file.salt,
-            },
-        )
-        .map_err(|_| {
-            DencError::Custom("Invalid PIN for ML-DSA key file or corrupted data".to_string())
-        })?;
+    let decrypted = crate::kdf::decrypt_bytes_with_pin(
+        &enc_file.encrypted_private_key,
+        &enc_file.salt,
+        &enc_file.nonce,
+        pin,
+        "Invalid PIN for ML-DSA key file or corrupted data",
+    )?;
 
     let priv_key_str = String::from_utf8(decrypted).map_err(|_| {
         DencError::Custom("Invalid UTF-8 in decrypted ML-DSA private key".to_string())

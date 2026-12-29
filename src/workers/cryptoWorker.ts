@@ -9,6 +9,7 @@ import initWasm, {
   wasm_generate_pqc_keypair,
   wasm_inspect_denc,
   wasm_parse_keyfile,
+  wasm_verify_custodian,
 } from "../wasm/denc_wasm.js";
 
 type WorkerRequest =
@@ -18,6 +19,7 @@ type WorkerRequest =
   | { id: number; op: "inspect_denc"; bytes: Uint8Array }
   | { id: number; op: "encrypt_payload"; payloadBytes: Uint8Array; paramsJson: string }
   | { id: number; op: "decrypt_payload"; dencBytes: Uint8Array; credsJson: string }
+  | { id: number; op: "verify_custodian"; dencBytes: Uint8Array; credJson: string }
   | { id: number; op: "encrypt_share_keyfile"; shareJson: string; pin?: string }
   | {
       id: number;
@@ -102,6 +104,11 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       case "decrypt_payload": {
         const decryptedBytes = new Uint8Array(wasm_decrypt_payload(req.dencBytes, req.credsJson));
         self.postMessage({ id: req.id, ok: true, result: decryptedBytes }, [decryptedBytes.buffer]);
+        return;
+      }
+      case "verify_custodian": {
+        const verified = wasm_verify_custodian(req.dencBytes, req.credJson);
+        self.postMessage({ id: req.id, ok: true, result: verified });
         return;
       }
       case "encrypt_share_keyfile": {

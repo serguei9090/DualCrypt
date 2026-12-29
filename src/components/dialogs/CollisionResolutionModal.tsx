@@ -78,20 +78,26 @@ export const CollisionResolutionModal: React.FC<CollisionResolutionModalProps> =
             </div>
             <div>
               <div className="text-xs font-bold text-cyan-300 flex items-center gap-2">
-                <span>Create "{suggestedName}" (Recommended)</span>
+                <span>
+                  {isDirectory
+                    ? `Create "${suggestedName}" (Recommended)`
+                    : `Save as "${suggestedName}" (Recommended)`}
+                </span>
                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-900/60 text-cyan-200 border border-cyan-700/50">
                   SAFE
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                Extracts safely into a new non-conflicting folder without modifying existing files.
+                {isDirectory
+                  ? "Extracts safely into a new non-conflicting folder without modifying existing files."
+                  : "Saves safely to a new non-conflicting file without modifying the existing file."}
               </p>
             </div>
           </div>
           <CornerDownRight className="h-4 w-4 text-cyan-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
         </button>
 
-        {/* Option 2: Overwrite & Merge */}
+        {/* Option 2: Overwrite */}
         <button
           type="button"
           onClick={() => onSelectAction("overwrite")}
@@ -103,11 +109,21 @@ export const CollisionResolutionModal: React.FC<CollisionResolutionModalProps> =
             </div>
             <div>
               <div className="text-xs font-bold text-slate-200 group-hover:text-amber-300 transition-colors">
-                Overwrite & Merge In-Place
+                {isDirectory ? "Overwrite & Merge In-Place" : "Overwrite Existing File"}
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                Extracts into <span className="font-mono text-slate-300">{targetName}</span>,
-                replacing any existing files with identical names.
+                {isDirectory ? (
+                  <>
+                    Extracts into <span className="font-mono text-slate-300">{targetName}</span>,
+                    replacing any existing files with identical names.
+                  </>
+                ) : (
+                  <>
+                    Replaces the existing{" "}
+                    <span className="font-mono text-slate-300">{targetName}</span> file with the
+                    newly decrypted file.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -126,10 +142,14 @@ export const CollisionResolutionModal: React.FC<CollisionResolutionModalProps> =
             </div>
             <div>
               <div className="text-xs font-bold text-slate-200">
-                Select Another Destination Directory
+                {isDirectory
+                  ? "Select Another Destination Directory"
+                  : "Select Another Save Location"}
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                Re-opens the system folder picker to select a completely different directory.
+                {isDirectory
+                  ? "Re-opens the system folder picker to select a completely different directory."
+                  : "Re-opens the system file dialog to choose a different destination path or filename."}
               </p>
             </div>
           </div>
