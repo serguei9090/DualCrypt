@@ -11,7 +11,7 @@ import {
   Tag,
 } from "lucide-react";
 import type React from "react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   type AirGapChallenge,
   AirGapFrameCollector,
@@ -94,30 +94,33 @@ export const DecryptScanner: React.FC<DecryptScannerProps> = ({ keys, theme, onB
     handleChallengeScanned(parsed);
   };
 
-  const handleChallengeScanned = (challenge: AirGapChallenge) => {
-    setActiveChallenge(challenge);
+  const handleChallengeScanned = useCallback(
+    (challenge: AirGapChallenge) => {
+      setActiveChallenge(challenge);
 
-    // Automatic Matching against Offline Enclave Keys
-    setAvailableVaultKeys(keys);
+      // Automatic Matching against Offline Enclave Keys
+      setAvailableVaultKeys(keys);
 
-    const exactMatch = keys.find(
-      (k) =>
-        k.fileName.toLowerCase() === challenge.fileName.toLowerCase() &&
-        k.custodianId === challenge.custodianId,
-    );
-
-    if (exactMatch) {
-      setMatchedVaultKey(exactMatch);
-    } else {
-      // Check if there is any key matching the filename
-      const fileMatch = keys.find(
-        (k) => k.fileName.toLowerCase() === challenge.fileName.toLowerCase(),
+      const exactMatch = keys.find(
+        (k) =>
+          k.fileName.toLowerCase() === challenge.fileName.toLowerCase() &&
+          k.custodianId === challenge.custodianId,
       );
-      if (fileMatch) {
-        setMatchedVaultKey(fileMatch);
+
+      if (exactMatch) {
+        setMatchedVaultKey(exactMatch);
+      } else {
+        // Check if there is any key matching the filename
+        const fileMatch = keys.find(
+          (k) => k.fileName.toLowerCase() === challenge.fileName.toLowerCase(),
+        );
+        if (fileMatch) {
+          setMatchedVaultKey(fileMatch);
+        }
       }
-    }
-  };
+    },
+    [keys],
+  );
 
   const handleApprove = async (useBiometric = true) => {
     if (!activeChallenge) return;
