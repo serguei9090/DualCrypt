@@ -25,6 +25,7 @@ import { LiveCryptoProgress } from "./components/execution/LiveCryptoProgress";
 import { AuditHistoryView } from "./components/history/AuditHistoryView";
 import { Header } from "./components/layout/Header";
 import { type ActiveTab, TabNav } from "./components/layout/TabNav";
+import { BulkKeyfileDropzone } from "./components/quorum/BulkKeyfileDropzone";
 import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
@@ -36,6 +37,12 @@ import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
 import { logAuditEvent } from "./lib/historyStore";
 import {
+  type BulkKeyfileRoutingSummary,
+  hasKeyfileCustodians,
+  isKeyfilePath,
+  resolveBulkKeyfileRoute,
+} from "./lib/keyfileRouting";
+import {
   checkPathCollision,
   executeDecryption,
   executeEncryption,
@@ -43,6 +50,7 @@ import {
   getLaunchFile,
   inspectDencFile,
   isTauriEnvironment,
+  parseKeyFile,
 } from "./lib/tauri";
 import { cn, formatBytes } from "./lib/utils";
 import type {
@@ -99,6 +107,8 @@ export const App: React.FC = () => {
   const [airGapModalCustodian, setAirGapModalCustodian] = useState<CustodianDescriptorInfo | null>(
     null,
   );
+  const [bulkDropSummary, setBulkDropSummary] = useState<BulkKeyfileRoutingSummary | null>(null);
+  const [isProcessingBulkDrop, setIsProcessingBulkDrop] = useState(false);
 
   // Collision Resolution State (Decrypt mode)
   const [collisionState, setCollisionState] = useState<{
@@ -189,6 +199,7 @@ export const App: React.FC = () => {
       setDecryptFileSize(size || null);
       setDecryptRawFile(fileObj || null);
       setDecryptCompletionData(null);
+      setBulkDropSummary(null);
       job.setError(null);
       setErrorTab(null);
 
@@ -597,6 +608,122 @@ export const App: React.FC = () => {
     }
   };
 
+  const processBulkKeyfileEntries = useCallback(
+    async (entries: Array<{ fileName: string; filePath: string; rawContent?: string }>) => {
+      if (entries.length === 0) return;
+      setIsProcessingBulkDrop(true);
+      const summary: BulkKeyfileRoutingSummary = {
+        verified: [],
+        pinPending: [],
+        rejected: [],
+      };
+      const verifiedInBatch = new Set<number>();
+
+      try {
+        for (const entry of entries) {
+          if (!isKeyfilePath(entry.fileName)) {
+            summary.rejected.push({
+              fileName: entry.fileName,
+              reason: "Unsupported file type (expected .dkey, .pqc, .key, or .json).",
+            });
+            continue;
+          }
+
+          try {
+            const parsed = await parseKeyFile(entry.filePath, undefined, entry.rawContent);
+            const route = resolveBulkKeyfileRoute(
+              parsed,
+              decryptQuorum.custodians,
+              entry.fileName,
+              verifiedInBatch,
+            );
+
+            if (route.status === "rejected") {
+              summary.rejected.push({
+                fileName: entry.fileName,
+                reason: route.reason,
+              });
+              continue;
+            }
+
+            if (route.status === "pin_pending") {
+              decryptQuorum.handleStagePinKeyFile(route.custodian.custodianId, {
+                fileName: entry.fileName,
+                filePath: entry.filePath,
+                rawContent: entry.rawContent,
+                isPqc: route.isPqc,
+                custodianId: route.custodian.custodianId,
+              });
+              summary.pinPending.push({
+                fileName: entry.fileName,
+                custodianId: route.custodian.custodianId,
+                custodianLabel: route.custodian.label,
+                isPqc: route.isPqc,
+              });
+              continue;
+            }
+
+            const submitted = decryptQuorum.handleCredentialSubmit({
+              custodianId: route.custodian.custodianId,
+              keyFileContent: route.keyFileContent,
+              pqcPrivateKeyBase64: route.pqcPrivateKeyBase64,
+              authType: route.authType,
+              parsedCustodianId: parsed.custodian_id,
+            });
+            if (submitted) {
+              verifiedInBatch.add(route.custodian.custodianId);
+              summary.verified.push({
+                fileName: entry.fileName,
+                custodianId: route.custodian.custodianId,
+                custodianLabel: route.custodian.label,
+                isPqc: route.authType === "pqc",
+              });
+            } else {
+              summary.rejected.push({
+                fileName: entry.fileName,
+                reason: `Share identity validation failed for ${route.custodian.label} (P${route.custodian.custodianId}).`,
+              });
+            }
+          } catch (err) {
+            summary.rejected.push({
+              fileName: entry.fileName,
+              reason: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      } finally {
+        setBulkDropSummary(summary);
+        setIsProcessingBulkDrop(false);
+      }
+    },
+    [decryptQuorum],
+  );
+
+  const handleBulkKeyfilePaths = useCallback(
+    async (paths: string[]) => {
+      const entries = paths.map((p) => ({
+        filePath: p,
+        fileName: p.split(/[\\/]/).pop() || p,
+      }));
+      await processBulkKeyfileEntries(entries);
+    },
+    [processBulkKeyfileEntries],
+  );
+
+  const handleBulkKeyfileFiles = useCallback(
+    async (files: File[]) => {
+      const entries = await Promise.all(
+        files.map(async (f) => ({
+          filePath: f.name,
+          fileName: f.name,
+          rawContent: isKeyfilePath(f.name) ? await f.text() : undefined,
+        })),
+      );
+      await processBulkKeyfileEntries(entries);
+    },
+    [processBulkKeyfileEntries],
+  );
+
   const handleResetDecrypt = () => {
     setDecryptFilePath(null);
     setDecryptFileName(null);
@@ -605,6 +732,7 @@ export const App: React.FC = () => {
     setContainerMetadata(null);
     setDecryptCompletionData(null);
     setAirGapModalCustodian(null);
+    setBulkDropSummary(null);
     setCollisionState({
       isOpen: false,
       targetPath: "",
@@ -1022,6 +1150,16 @@ export const App: React.FC = () => {
                 <div className="space-y-6">
                   <FileDropzone
                     onFileSelected={handleDecryptFileSelected}
+                    onKeyfilesDropped={
+                      containerMetadata && hasKeyfileCustodians(decryptQuorum.custodians)
+                        ? handleBulkKeyfilePaths
+                        : undefined
+                    }
+                    onWebKeyfilesDropped={
+                      containerMetadata && hasKeyfileCustodians(decryptQuorum.custodians)
+                        ? handleBulkKeyfileFiles
+                        : undefined
+                    }
                     selectedFileName={decryptFileName}
                     selectedFileSize={decryptFileSize}
                     acceptDencOnly={true}
@@ -1041,7 +1179,7 @@ export const App: React.FC = () => {
                         isUnlocked={decryptQuorum.isQuorumMet}
                       />
 
-                      <div className="space-y-2">
+                      <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                             Custodian Quorum Authorization
@@ -1052,10 +1190,21 @@ export const App: React.FC = () => {
                           </span>
                         </div>
 
+                        {hasKeyfileCustodians(decryptQuorum.custodians) && (
+                          <BulkKeyfileDropzone
+                            onPathsSelected={handleBulkKeyfilePaths}
+                            onFilesSelected={handleBulkKeyfileFiles}
+                            summary={bulkDropSummary}
+                            isProcessing={isProcessingBulkDrop}
+                          />
+                        )}
+
                         <CustodianGrid
                           custodians={decryptQuorum.custodians}
                           mode="decrypt_unlock"
+                          resetKey={decryptQuorum.resetKey}
                           onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
+                          onClearStagedPinKeyFile={decryptQuorum.handleClearStagedPinKeyFile}
                           onAirGapClick={(id) => {
                             const c = containerMetadata?.custodians.find(
                               (x) => x.custodian_id === id,
