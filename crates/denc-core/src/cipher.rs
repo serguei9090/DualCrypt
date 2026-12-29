@@ -1,5 +1,5 @@
 use crate::error::DencError;
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{AeadInPlace, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::XNonce;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub const DEFAULT_CHUNK_SIZE: usize = 64 * 1024; // 64 KiB
 pub const TAG_SIZE: usize = 16; // 16 bytes AEAD authentication tag
@@ -57,6 +57,12 @@ pub fn derive_xchacha_chunk_nonce(base_nonce: &[u8; 24], counter: u32, is_last: 
     nonce
 }
 
+#[inline]
+fn update_chunk_aad(aad: &mut [u8], header_aad_len: usize, counter: u32, is_last: bool) {
+    aad[header_aad_len..header_aad_len + 4].copy_from_slice(&counter.to_be_bytes());
+    aad[header_aad_len + 4] = if is_last { 0x01 } else { 0x00 };
+}
+
 /// Encrypts an input stream into an output stream chunk by chunk with authenticated framing.
 pub fn encrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
     reader: &mut R,
@@ -70,9 +76,13 @@ pub fn encrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
     mut progress_cb: F,
     cancel_flag: Option<Arc<AtomicBool>>,
 ) -> Result<u64, DencError> {
-    let mut buffer = vec![0u8; chunk_size];
+    let mut buffer = Zeroizing::new(vec![0u8; chunk_size]);
     let mut chunk_counter: u32 = 0;
     let mut bytes_processed: u64 = 0;
+
+    let header_aad_len = header_aad.len();
+    let mut aad = Zeroizing::new(vec![0u8; header_aad_len + 5]);
+    aad[..header_aad_len].copy_from_slice(header_aad);
 
     let aes_cipher = if cipher_suite == CipherSuite::Aes256Gcm {
         Some(Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key)))
@@ -94,51 +104,41 @@ pub fn encrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
     // If empty file, write one empty final chunk
     if current_chunk_len == 0 {
         let is_last = true;
-        let mut aad = Vec::with_capacity(header_aad.len() + 5);
-        aad.extend_from_slice(header_aad);
-        aad.extend_from_slice(&chunk_counter.to_be_bytes());
-        aad.push(0x01);
+        update_chunk_aad(&mut aad, header_aad_len, chunk_counter, is_last);
+        let mut empty: [u8; 0] = [];
 
-        let ciphertext = match cipher_suite {
+        let tag_bytes: [u8; TAG_SIZE] = match cipher_suite {
             CipherSuite::Aes256Gcm => {
                 let nonce = derive_aes_chunk_nonce(base_nonce, chunk_counter, is_last);
-                let payload = Payload {
-                    msg: &[],
-                    aad: &aad,
-                };
-                aes_cipher
+                let tag = aes_cipher
                     .as_ref()
                     .unwrap()
-                    .encrypt(Nonce::from_slice(&nonce), payload)
-                    .map_err(|_| DencError::IntegrityCheckFailed)?
+                    .encrypt_in_place_detached(Nonce::from_slice(&nonce), &aad, &mut empty)
+                    .map_err(|_| DencError::IntegrityCheckFailed)?;
+                tag.into()
             }
             CipherSuite::XChaCha20Poly1305 => {
                 let nonce = derive_xchacha_chunk_nonce(base_nonce, chunk_counter, is_last);
-                let payload = Payload {
-                    msg: &[],
-                    aad: &aad,
-                };
-                xchacha_cipher
+                let tag = xchacha_cipher
                     .as_ref()
                     .unwrap()
-                    .encrypt(XNonce::from_slice(&nonce), payload)
-                    .map_err(|_| DencError::IntegrityCheckFailed)?
+                    .encrypt_in_place_detached(XNonce::from_slice(&nonce), &aad, &mut empty)
+                    .map_err(|_| DencError::IntegrityCheckFailed)?;
+                tag.into()
             }
         };
 
-        writer.write_all(&(ciphertext.len() as u32).to_le_bytes())?;
-        writer.write_all(&ciphertext)?;
+        writer.write_all(&(TAG_SIZE as u32).to_le_bytes())?;
+        writer.write_all(&tag_bytes)?;
         progress_cb(0, 0);
         return Ok(0);
     }
 
-    let mut next_buffer = vec![0u8; chunk_size];
+    let mut next_buffer = Zeroizing::new(vec![0u8; chunk_size]);
 
     loop {
         if let Some(ref flag) = cancel_flag {
             if flag.load(Ordering::Relaxed) {
-                buffer.zeroize();
-                next_buffer.zeroize();
                 return Err(DencError::Cancelled);
             }
         }
@@ -146,43 +146,36 @@ pub fn encrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
         let next_chunk_len = read_full_chunk(reader, &mut next_buffer)?;
         let is_last = next_chunk_len == 0;
 
-        let mut aad = Vec::with_capacity(header_aad.len() + 5);
-        aad.extend_from_slice(header_aad);
-        aad.extend_from_slice(&chunk_counter.to_be_bytes());
-        aad.push(if is_last { 0x01 } else { 0x00 });
+        update_chunk_aad(&mut aad, header_aad_len, chunk_counter, is_last);
 
-        let plaintext_slice = &buffer[..current_chunk_len];
+        let chunk_slice = &mut buffer[..current_chunk_len];
 
-        let ciphertext = match cipher_suite {
+        let tag_bytes: [u8; TAG_SIZE] = match cipher_suite {
             CipherSuite::Aes256Gcm => {
                 let nonce = derive_aes_chunk_nonce(base_nonce, chunk_counter, is_last);
-                let payload = Payload {
-                    msg: plaintext_slice,
-                    aad: &aad,
-                };
-                aes_cipher
+                let tag = aes_cipher
                     .as_ref()
                     .unwrap()
-                    .encrypt(Nonce::from_slice(&nonce), payload)
-                    .map_err(|_| DencError::IntegrityCheckFailed)?
+                    .encrypt_in_place_detached(Nonce::from_slice(&nonce), &aad, chunk_slice)
+                    .map_err(|_| DencError::IntegrityCheckFailed)?;
+                tag.into()
             }
             CipherSuite::XChaCha20Poly1305 => {
                 let nonce = derive_xchacha_chunk_nonce(base_nonce, chunk_counter, is_last);
-                let payload = Payload {
-                    msg: plaintext_slice,
-                    aad: &aad,
-                };
-                xchacha_cipher
+                let tag = xchacha_cipher
                     .as_ref()
                     .unwrap()
-                    .encrypt(XNonce::from_slice(&nonce), payload)
-                    .map_err(|_| DencError::IntegrityCheckFailed)?
+                    .encrypt_in_place_detached(XNonce::from_slice(&nonce), &aad, chunk_slice)
+                    .map_err(|_| DencError::IntegrityCheckFailed)?;
+                tag.into()
             }
         };
 
-        // Write chunk header: [CiphertextLen (u32 LE)] [Ciphertext with Tag]
-        writer.write_all(&(ciphertext.len() as u32).to_le_bytes())?;
-        writer.write_all(&ciphertext)?;
+        // Write chunk header: [CiphertextLen (u32 LE)] [Ciphertext] [16-byte Tag]
+        let frame_len = (current_chunk_len + TAG_SIZE) as u32;
+        writer.write_all(&frame_len.to_le_bytes())?;
+        writer.write_all(chunk_slice)?;
+        writer.write_all(&tag_bytes)?;
 
         bytes_processed += current_chunk_len as u64;
         progress_cb(bytes_processed, total_bytes);
@@ -197,8 +190,6 @@ pub fn encrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
         chunk_counter += 1;
     }
 
-    buffer.zeroize();
-    next_buffer.zeroize();
     Ok(bytes_processed)
 }
 
@@ -219,6 +210,10 @@ pub fn decrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
     let mut bytes_read: u64 = 0;
     let mut saw_final_chunk = false;
 
+    let header_aad_len = header_aad.len();
+    let mut aad = Zeroizing::new(vec![0u8; header_aad_len + 5]);
+    aad[..header_aad_len].copy_from_slice(header_aad);
+
     let aes_cipher = if cipher_suite == CipherSuite::Aes256Gcm {
         Some(Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key)))
     } else {
@@ -233,6 +228,7 @@ pub fn decrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
         None
     };
 
+    let mut cipher_chunk = Zeroizing::new(Vec::with_capacity(DEFAULT_CHUNK_SIZE + TAG_SIZE));
     let mut len_buf = [0u8; 4];
 
     while !saw_final_chunk {
@@ -255,54 +251,54 @@ pub fn decrypt_stream_chunks<R: Read, W: Write, F: FnMut(u64, u64)>(
             return Err(DencError::IntegrityCheckFailed);
         }
 
-        let mut cipher_chunk = vec![0u8; chunk_len];
+        if cipher_chunk.len() != chunk_len {
+            cipher_chunk.resize(chunk_len, 0);
+        }
         reader.read_exact(&mut cipher_chunk)?;
         bytes_read += 4 + chunk_len as u64;
 
-        // Try decrypting as intermediate chunk (is_last = false) first; if fail, try as final chunk (is_last = true)
-        let mut plaintext = None;
+        let plaintext_len = chunk_len - TAG_SIZE;
+        let (payload_buf, tag_slice) = cipher_chunk.split_at_mut(plaintext_len);
+
+        // Try decrypting as intermediate chunk (is_last = false) first; if fail, try as final chunk (is_last = true).
+        // Both aes-gcm and chacha20poly1305 verify the authentication tag before decrypting in place,
+        // so a failed is_last = false attempt leaves payload_buf unmodified for the is_last = true retry.
+        let mut decrypted_is_last = None;
 
         for &is_last in &[false, true] {
-            let mut aad = Vec::with_capacity(header_aad.len() + 5);
-            aad.extend_from_slice(header_aad);
-            aad.extend_from_slice(&chunk_counter.to_be_bytes());
-            aad.push(if is_last { 0x01 } else { 0x00 });
+            update_chunk_aad(&mut aad, header_aad_len, chunk_counter, is_last);
 
             let decrypted = match cipher_suite {
                 CipherSuite::Aes256Gcm => {
                     let nonce = derive_aes_chunk_nonce(base_nonce, chunk_counter, is_last);
-                    let payload = Payload {
-                        msg: &cipher_chunk,
-                        aad: &aad,
-                    };
-                    aes_cipher
-                        .as_ref()
-                        .unwrap()
-                        .decrypt(Nonce::from_slice(&nonce), payload)
+                    aes_cipher.as_ref().unwrap().decrypt_in_place_detached(
+                        Nonce::from_slice(&nonce),
+                        &aad,
+                        payload_buf,
+                        aes_gcm::Tag::from_slice(tag_slice),
+                    )
                 }
                 CipherSuite::XChaCha20Poly1305 => {
                     let nonce = derive_xchacha_chunk_nonce(base_nonce, chunk_counter, is_last);
-                    let payload = Payload {
-                        msg: &cipher_chunk,
-                        aad: &aad,
-                    };
-                    xchacha_cipher
-                        .as_ref()
-                        .unwrap()
-                        .decrypt(XNonce::from_slice(&nonce), payload)
+                    xchacha_cipher.as_ref().unwrap().decrypt_in_place_detached(
+                        XNonce::from_slice(&nonce),
+                        &aad,
+                        payload_buf,
+                        chacha20poly1305::Tag::from_slice(tag_slice),
+                    )
                 }
             };
 
-            if let Ok(data) = decrypted {
-                plaintext = Some((data, is_last));
+            if decrypted.is_ok() {
+                decrypted_is_last = Some(is_last);
                 break;
             }
         }
 
-        let (mut data, is_last) = plaintext.ok_or(DencError::IntegrityCheckFailed)?;
-        writer.write_all(&data)?;
-        total_decrypted_bytes += data.len() as u64;
-        data.zeroize();
+        let is_last = decrypted_is_last.ok_or(DencError::IntegrityCheckFailed)?;
+        writer.write_all(payload_buf)?;
+        total_decrypted_bytes += plaintext_len as u64;
+        payload_buf.zeroize();
 
         progress_cb(bytes_read, total_cipher_bytes);
 
@@ -470,5 +466,202 @@ mod tests {
         );
 
         assert!(matches!(res, Err(DencError::IntegrityCheckFailed)));
+    }
+
+    #[test]
+    fn test_empty_file_roundtrip_both_ciphers() {
+        let key = [0x33u8; 32];
+        let base_nonce = [0x11u8; 24];
+        let header_aad = b"EMPTY_FILE_AAD";
+
+        for suite in [CipherSuite::Aes256Gcm, CipherSuite::XChaCha20Poly1305] {
+            let mut encrypted = Vec::new();
+            let written = encrypt_stream_chunks(
+                &mut Cursor::new(&[][..]),
+                &mut encrypted,
+                &key,
+                &base_nonce,
+                suite,
+                header_aad,
+                0,
+                DEFAULT_CHUNK_SIZE,
+                |_, _| {},
+                None,
+            )
+            .expect("empty encrypt failed");
+
+            assert_eq!(written, 0);
+            assert_eq!(encrypted.len(), 4 + TAG_SIZE);
+            assert_eq!(
+                u32::from_le_bytes(encrypted[..4].try_into().unwrap()) as usize,
+                TAG_SIZE
+            );
+
+            let mut decrypted = Vec::new();
+            let read_back = decrypt_stream_chunks(
+                &mut Cursor::new(&encrypted),
+                &mut decrypted,
+                &key,
+                &base_nonce,
+                suite,
+                header_aad,
+                encrypted.len() as u64,
+                |_, _| {},
+                None,
+            )
+            .expect("empty decrypt failed");
+
+            assert_eq!(read_back, 0);
+            assert!(decrypted.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_failed_is_last_false_preserves_ciphertext_for_final_chunk_retry() {
+        let key = [0xAAu8; 32];
+        let base_nonce = [0xBBu8; 24];
+        let header_aad = b"IS_LAST_RETRY_AAD";
+        let plaintext =
+            b"Final chunk ciphertext must remain intact after is_last=false tag failure";
+
+        for suite in [CipherSuite::Aes256Gcm, CipherSuite::XChaCha20Poly1305] {
+            let mut aad = vec![0u8; header_aad.len() + 5];
+            aad[..header_aad.len()].copy_from_slice(header_aad);
+            update_chunk_aad(&mut aad, header_aad.len(), 0, true);
+
+            let mut buf = plaintext.to_vec();
+            let tag_bytes: [u8; TAG_SIZE] = match suite {
+                CipherSuite::Aes256Gcm => {
+                    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+                    let nonce = derive_aes_chunk_nonce(&base_nonce, 0, true);
+                    cipher
+                        .encrypt_in_place_detached(Nonce::from_slice(&nonce), &aad, &mut buf)
+                        .unwrap()
+                        .into()
+                }
+                CipherSuite::XChaCha20Poly1305 => {
+                    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key));
+                    let nonce = derive_xchacha_chunk_nonce(&base_nonce, 0, true);
+                    cipher
+                        .encrypt_in_place_detached(XNonce::from_slice(&nonce), &aad, &mut buf)
+                        .unwrap()
+                        .into()
+                }
+            };
+
+            let original_ciphertext = buf.clone();
+
+            // Attempt decryption with is_last = false first; must fail AND leave buf untouched.
+            update_chunk_aad(&mut aad, header_aad.len(), 0, false);
+            let wrong_res = match suite {
+                CipherSuite::Aes256Gcm => {
+                    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+                    let nonce = derive_aes_chunk_nonce(&base_nonce, 0, false);
+                    cipher.decrypt_in_place_detached(
+                        Nonce::from_slice(&nonce),
+                        &aad,
+                        &mut buf,
+                        aes_gcm::Tag::from_slice(&tag_bytes),
+                    )
+                }
+                CipherSuite::XChaCha20Poly1305 => {
+                    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key));
+                    let nonce = derive_xchacha_chunk_nonce(&base_nonce, 0, false);
+                    cipher.decrypt_in_place_detached(
+                        XNonce::from_slice(&nonce),
+                        &aad,
+                        &mut buf,
+                        chacha20poly1305::Tag::from_slice(&tag_bytes),
+                    )
+                }
+            };
+            assert!(wrong_res.is_err());
+            assert_eq!(
+                buf, original_ciphertext,
+                "failed is_last=false attempt mutated ciphertext for {:?}",
+                suite
+            );
+
+            // Retry with is_last = true must succeed and recover exact plaintext.
+            update_chunk_aad(&mut aad, header_aad.len(), 0, true);
+            let ok_res = match suite {
+                CipherSuite::Aes256Gcm => {
+                    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+                    let nonce = derive_aes_chunk_nonce(&base_nonce, 0, true);
+                    cipher.decrypt_in_place_detached(
+                        Nonce::from_slice(&nonce),
+                        &aad,
+                        &mut buf,
+                        aes_gcm::Tag::from_slice(&tag_bytes),
+                    )
+                }
+                CipherSuite::XChaCha20Poly1305 => {
+                    let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key));
+                    let nonce = derive_xchacha_chunk_nonce(&base_nonce, 0, true);
+                    cipher.decrypt_in_place_detached(
+                        XNonce::from_slice(&nonce),
+                        &aad,
+                        &mut buf,
+                        chacha20poly1305::Tag::from_slice(&tag_bytes),
+                    )
+                }
+            };
+            assert!(ok_res.is_ok());
+            assert_eq!(buf.as_slice(), plaintext);
+        }
+    }
+
+    #[test]
+    fn test_cancellation_encrypt_and_decrypt() {
+        let key = [0x44u8; 32];
+        let base_nonce = [0x55u8; 24];
+        let header_aad = b"CANCEL_AAD";
+        let plaintext = vec![0xCDu8; 4096];
+
+        let cancel = Arc::new(AtomicBool::new(true));
+        let mut encrypted = Vec::new();
+        let enc_res = encrypt_stream_chunks(
+            &mut Cursor::new(&plaintext),
+            &mut encrypted,
+            &key,
+            &base_nonce,
+            CipherSuite::Aes256Gcm,
+            header_aad,
+            plaintext.len() as u64,
+            1024,
+            |_, _| {},
+            Some(cancel.clone()),
+        );
+        assert!(matches!(enc_res, Err(DencError::Cancelled)));
+
+        // Encrypt without cancellation, then cancel during decryption.
+        encrypted.clear();
+        encrypt_stream_chunks(
+            &mut Cursor::new(&plaintext),
+            &mut encrypted,
+            &key,
+            &base_nonce,
+            CipherSuite::XChaCha20Poly1305,
+            header_aad,
+            plaintext.len() as u64,
+            1024,
+            |_, _| {},
+            None,
+        )
+        .unwrap();
+
+        let mut decrypted = Vec::new();
+        let dec_res = decrypt_stream_chunks(
+            &mut Cursor::new(&encrypted),
+            &mut decrypted,
+            &key,
+            &base_nonce,
+            CipherSuite::XChaCha20Poly1305,
+            header_aad,
+            encrypted.len() as u64,
+            |_, _| {},
+            Some(cancel),
+        );
+        assert!(matches!(dec_res, Err(DencError::Cancelled)));
     }
 }
