@@ -8,6 +8,7 @@ import {
 } from "../../lib/airgapProtocol";
 import type { ContainerHeaderInfo, CustodianDescriptorInfo } from "../../types/container";
 import { AccessibleDialog } from "../dialogs/AccessibleDialog";
+import { useAnnounce } from "../ui/LiveAnnouncer";
 import { AnimatedQrStream } from "./AnimatedQrStream";
 import { QrCameraScanner } from "./QrCameraScanner";
 
@@ -28,6 +29,7 @@ export const AirGapDesktopModal: React.FC<AirGapDesktopModalProps> = ({
   fileName,
   onResponseReceived,
 }) => {
+  const announce = useAnnounce();
   const [completedResponse, setCompletedResponse] = useState<AirGapResponse | null>(null);
   const [showManualInput, setShowManualInput] = useState(false);
   const [manualInput, setManualInput] = useState("");
@@ -59,12 +61,13 @@ export const AirGapDesktopModal: React.FC<AirGapDesktopModalProps> = ({
   const handleScanCompleted = useCallback(
     (resp: AirGapResponse) => {
       setCompletedResponse(resp);
+      announce(`Quorum share received for ${custodian.label}. Authorization verified.`);
       setTimeout(() => {
         onResponseReceived(resp);
         onClose();
       }, 1200);
     },
-    [onResponseReceived, onClose],
+    [custodian.label, onResponseReceived, onClose],
   );
 
   const handleManualSubmit = (e: React.FormEvent) => {

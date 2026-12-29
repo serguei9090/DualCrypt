@@ -32,9 +32,13 @@ import {
 } from "../../lib/tauri";
 import { cn } from "../../lib/utils";
 import { AccessibleDialog } from "../dialogs/AccessibleDialog";
+import { AlertBanner } from "../ui/AlertBanner";
+import { useAnnounce } from "../ui/LiveAnnouncer";
+import { StatusMessage } from "../ui/StatusMessage";
 
 export const KeyEscrowView: React.FC = () => {
   const capabilities = useRuntimeCapabilities();
+  const announce = useAnnounce();
 
   // 1. Keypair Generator State
   const [keyAlgo, setKeyAlgo] = useState<"ml-kem" | "ml-dsa">("ml-kem");
@@ -83,6 +87,7 @@ export const KeyEscrowView: React.FC = () => {
   const handleCopyText = (text: string, keyId: string) => {
     navigator.clipboard.writeText(text);
     setCopiedKey(keyId);
+    announce("Public key copied to clipboard.");
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
@@ -671,9 +676,9 @@ export const KeyEscrowView: React.FC = () => {
           </button>
 
           {inspectError && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-300 font-mono">
+            <AlertBanner className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-300 font-mono">
               {inspectError}
-            </div>
+            </AlertBanner>
           )}
 
           {/* Inspector Details */}
@@ -748,16 +753,16 @@ export const KeyEscrowView: React.FC = () => {
                     </button>
                   </div>
 
-                  {testPinMessage && (
-                    <p
-                      className={cn(
-                        "text-[11px] font-mono",
-                        testPinStatus === "success" ? "text-emerald-400" : "text-rose-400",
-                      )}
-                    >
-                      {testPinMessage}
-                    </p>
-                  )}
+                  {testPinMessage &&
+                    (testPinStatus === "success" ? (
+                      <StatusMessage as="p" className="text-[11px] font-mono text-emerald-400">
+                        {testPinMessage}
+                      </StatusMessage>
+                    ) : (
+                      <AlertBanner as="p" className="text-[11px] font-mono text-rose-400">
+                        {testPinMessage}
+                      </AlertBanner>
+                    ))}
                 </div>
               )}
             </div>
@@ -783,7 +788,9 @@ export const KeyEscrowView: React.FC = () => {
           (emailSuccessMsg ? (
             <div className="space-y-4 text-center py-4">
               <CheckCircle2 className="h-10 w-10 text-emerald-400 mx-auto" />
-              <p className="text-xs text-emerald-300 font-mono">{emailSuccessMsg}</p>
+              <StatusMessage as="p" className="text-xs text-emerald-300 font-mono">
+                {emailSuccessMsg}
+              </StatusMessage>
               <button
                 type="button"
                 onClick={() => setEmailModalOpen(false)}
@@ -811,9 +818,9 @@ export const KeyEscrowView: React.FC = () => {
               )}
 
               {emailError && (
-                <div className="p-3 rounded-xl border border-rose-500/30 bg-rose-950/40 text-xs text-rose-300 font-mono">
+                <AlertBanner className="p-3 rounded-xl border border-rose-500/30 bg-rose-950/40 text-xs text-rose-300 font-mono">
                   {emailError}
-                </div>
+                </AlertBanner>
               )}
 
               <div className="space-y-1">

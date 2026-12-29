@@ -15,14 +15,17 @@ import {
 import type React from "react";
 import { useState } from "react";
 import { IconButton } from "../../ui/IconButton";
+import { useAnnounce } from "../../ui/LiveAnnouncer";
 
 export const AboutPanel: React.FC = () => {
+  const announce = useAnnounce();
   const [copiedEmail, setCopiedEmail] = useState(false);
   const supportEmail = "serguei@aiopsforge.com";
 
   const handleCopyEmail = () => {
     navigator.clipboard.writeText(supportEmail);
     setCopiedEmail(true);
+    announce(`Support email ${supportEmail} copied to clipboard.`);
     setTimeout(() => setCopiedEmail(false), 2000);
   };
 

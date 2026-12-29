@@ -8,9 +8,13 @@ import {
   saveSmtpConfig,
   testSmtpConnection,
 } from "../../../lib/tauri";
+import { AlertBanner } from "../../ui/AlertBanner";
+import { useAnnounce } from "../../ui/LiveAnnouncer";
+import { StatusMessage } from "../../ui/StatusMessage";
 
 export const SmtpPanel: React.FC = () => {
   const { supportsSmtp } = useRuntimeCapabilities();
+  const announce = useAnnounce();
 
   const [smtp, setSmtp] = useState<SmtpConfig>({
     host: "smtp.example.com",
@@ -48,6 +52,7 @@ export const SmtpPanel: React.FC = () => {
     try {
       await saveSmtpConfig(smtp);
       setSavedSuccess(true);
+      announce("SMTP server configuration saved successfully.");
       setTimeout(() => setSavedSuccess(false), 3000);
     } catch (err) {
       console.error("Failed to save SMTP config:", err);
@@ -261,9 +266,9 @@ export const SmtpPanel: React.FC = () => {
         )}
 
         {saveError && (
-          <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-xs text-rose-300 font-mono">
+          <AlertBanner className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-xs text-rose-300 font-mono">
             {saveError}
-          </div>
+          </AlertBanner>
         )}
       </form>
 
@@ -294,7 +299,9 @@ export const SmtpPanel: React.FC = () => {
         </div>
 
         {testLog && (
-          <div
+          <StatusMessage
+            role="log"
+            atomic={false}
             className={`p-3 rounded-xl border text-xs font-mono break-all flex items-start gap-2 ${
               testLog.success
                 ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-300"
@@ -307,7 +314,7 @@ export const SmtpPanel: React.FC = () => {
               <Shield className="h-4 w-4 shrink-0 mt-0.5" />
             )}
             <div>{testLog.message}</div>
-          </div>
+          </StatusMessage>
         )}
       </div>
     </div>

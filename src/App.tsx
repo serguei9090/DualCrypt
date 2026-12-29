@@ -29,6 +29,8 @@ import { CustodianGrid } from "./components/quorum/CustodianGrid";
 import { QuorumConfigurator } from "./components/quorum/QuorumConfigurator";
 import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
+import { AlertBanner } from "./components/ui/AlertBanner";
+import { StatusMessage } from "./components/ui/StatusMessage";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
@@ -644,10 +646,7 @@ export const App: React.FC = () => {
         {/* Browser WebAssembly Runtime Notice Strip */}
         {!capabilities.isDesktop &&
           (capabilities.wasmStatus === "error" ? (
-            <div
-              role="alert"
-              className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4"
-            >
+            <AlertBanner className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
               <div className="flex items-center gap-2.5 text-xs text-rose-200">
                 <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
                 <span>
@@ -658,7 +657,7 @@ export const App: React.FC = () => {
                     "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
                 </span>
               </div>
-            </div>
+            </AlertBanner>
           ) : (
             <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
               <p className="text-[11px] text-slate-300 truncate">
@@ -679,10 +678,7 @@ export const App: React.FC = () => {
 
         {/* Error Alert */}
         {showErrorBanner && (
-          <div
-            role="alert"
-            className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md"
-          >
+          <AlertBanner className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
             <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
             <div className="flex-1 font-mono">{job.error}</div>
             <button
@@ -695,7 +691,7 @@ export const App: React.FC = () => {
             >
               Dismiss
             </button>
-          </div>
+          </AlertBanner>
         )}
 
         {/* Live Streaming Execution */}
@@ -972,9 +968,12 @@ export const App: React.FC = () => {
                                   ML-DSA-65 Private Signing Key (Base64 Seed)
                                 </label>
                                 {authorSigningKeyBase64 && (
-                                  <span className="text-emerald-400 flex items-center gap-1">
+                                  <StatusMessage
+                                    as="span"
+                                    className="text-emerald-400 flex items-center gap-1"
+                                  >
                                     <ShieldCheck className="h-3 w-3" /> Key Loaded
-                                  </span>
+                                  </StatusMessage>
                                 )}
                               </div>
                               <input

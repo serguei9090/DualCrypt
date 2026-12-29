@@ -18,6 +18,7 @@ import {
   stopLocalWebServer,
   type WebServerStatus,
 } from "../../../lib/tauri";
+import { AlertBanner } from "../../ui/AlertBanner";
 
 export const WebServerPanel: React.FC = () => {
   const { supportsLocalServer } = useRuntimeCapabilities();
@@ -344,9 +345,9 @@ export const WebServerPanel: React.FC = () => {
         </div>
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-xs text-rose-300 font-mono">
+          <AlertBanner className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-xs text-rose-300 font-mono">
             {errorMsg}
-          </div>
+          </AlertBanner>
         )}
       </div>
     </div>
