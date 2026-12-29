@@ -298,6 +298,58 @@ export async function executeWebEncryption(
   }
 }
 
+export interface NormalizedWebDecryptCredential {
+  custodian_id: number;
+  passphrase?: string;
+  direct_share?: { id: number; data: number[] };
+  pqc_private_key_base64?: string;
+}
+
+/**
+ * Normalizes browser decryption credentials and enforces that any direct share's
+ * embedded `share.id` matches its declared `custodian_id`.
+ */
+export function normalizeWebDecryptCredentials(
+  credentials: StartDecryptRequest["credentials"],
+): NormalizedWebDecryptCredential[] {
+  return credentials.map((c) => {
+    let directShare: { id: number; data: number[] } | undefined;
+    if (c.share_data_json) {
+      const parsed = JSON.parse(c.share_data_json);
+      if (parsed && typeof parsed.id === "number" && Array.isArray(parsed.data)) {
+        directShare = { id: parsed.id, data: parsed.data };
+      } else if (
+        parsed?.share &&
+        typeof parsed.share.id === "number" &&
+        Array.isArray(parsed.share.data)
+      ) {
+        directShare = { id: parsed.share.id, data: parsed.share.data };
+      }
+    }
+
+    if (directShare && directShare.id !== c.custodian_id) {
+      throw new Error(
+        `Custodian ID mismatch: credential specifies custodian ${c.custodian_id}, but share belongs to custodian ${directShare.id}`,
+      );
+    }
+
+    return {
+      custodian_id: c.custodian_id,
+      passphrase: c.passphrase,
+      direct_share: directShare,
+      pqc_private_key_base64: c.pqc_private_key_base64,
+    };
+  });
+}
+
+/**
+ * Executes container decryption in browser mode via the Rust WASM engine.
+ *
+ * Dead Man's Quorum timelocks (`manifest.custodian_timelocks`) and embedded
+ * `share.id` bindings are enforced inside `denc-wasm` (via `denc_core::validate_timelocks`)
+ * using the current UTC timestamp. Note that client-side UTC clock checks are advisory
+ * against an adversary who controls the local OS or browser clock.
+ */
 export async function executeWebDecryption(
   request: StartDecryptRequest,
   onProgress: (payload: ProgressPayload) => void,
@@ -306,6 +358,9 @@ export async function executeWebDecryption(
   if (!dencBytes || dencBytes.length < 12) {
     throw new Error("No binary .denc file payload provided for decryption.");
   }
+
+  const normalizedCredentials = normalizeWebDecryptCredentials(request.credentials);
+
   await ensureWasmReady();
 
   cancelWebCryptoJob();
@@ -325,28 +380,6 @@ export async function executeWebDecryption(
     throughput_bytes_per_sec: 0,
     eta_seconds: 0,
     phase: "WASM Rust Core: Reconstructing Quorum & Verifying AEAD",
-  });
-
-  const normalizedCredentials = request.credentials.map((c) => {
-    let directShare: { id: number; data: number[] } | undefined;
-    if (c.share_data_json) {
-      const parsed = JSON.parse(c.share_data_json);
-      if (parsed && typeof parsed.id === "number" && Array.isArray(parsed.data)) {
-        directShare = { id: parsed.id, data: parsed.data };
-      } else if (
-        parsed?.share &&
-        typeof parsed.share.id === "number" &&
-        Array.isArray(parsed.share.data)
-      ) {
-        directShare = { id: parsed.share.id, data: parsed.share.data };
-      }
-    }
-    return {
-      custodian_id: c.custodian_id,
-      passphrase: c.passphrase,
-      direct_share: directShare,
-      pqc_private_key_base64: c.pqc_private_key_base64,
-    };
   });
 
   const credsJson = JSON.stringify(normalizedCredentials);

@@ -477,19 +477,7 @@ async fn handle_encrypt(args: EncryptArgs) -> Result<(), Box<dyn std::error::Err
     custodians.truncate(total_n as usize);
 
     // 4. Governance Manifest
-    let mut timelocks: HashMap<u8, u64> = file_cfg
-        .as_ref()
-        .and_then(|c| c.manifest.as_ref())
-        .and_then(|m| m.custodian_timelocks.clone())
-        .unwrap_or_default();
-
-    for t in &args.timelocks {
-        if let Some((id_str, ts_str)) = t.split_once(':') {
-            if let (Ok(id), Ok(ts)) = (id_str.parse::<u8>(), ts_str.parse::<u64>()) {
-                timelocks.insert(id, ts);
-            }
-        }
-    }
+    let timelocks = resolve_timelocks(file_cfg.as_ref(), &args.timelocks);
 
     let classification = args
         .classification
@@ -774,6 +762,7 @@ async fn handle_decrypt(args: DecryptArgs) -> Result<(), Box<dyn std::error::Err
                 if let Some(kf_path) = &c.keyfile {
                     let content = std::fs::read_to_string(kf_path)?;
                     if let Ok(share) = serde_json::from_str::<SecretShare>(&content) {
+                        validate_keyfile_share_id(c.id, &share, &kf_path.display().to_string())?;
                         cred.direct_share = Some(share);
                     } else if let Ok(pqc_file) = serde_json::from_str::<PlainPqcKeyFile>(&content) {
                         cred.pqc_private_key_base64 = Some(pqc_file.private_key_base64);
@@ -812,6 +801,7 @@ async fn handle_decrypt(args: DecryptArgs) -> Result<(), Box<dyn std::error::Err
                         pqc_private_key_base64: Some(pqc_file.private_key_base64),
                     });
                 } else if let Ok(share) = serde_json::from_str::<SecretShare>(&content) {
+                    validate_keyfile_share_id(id, &share, path_str)?;
                     credentials.push(CustodianCredential {
                         custodian_id: id,
                         passphrase: None,
@@ -1281,4 +1271,221 @@ async fn handle_serve(host: String, port: u16) -> Result<(), Box<dyn std::error:
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+/// Resolves per-custodian timelocks by merging:
+/// 1. `manifest.custodian_timelocks` from recipe config
+/// 2. `custodians[].timelock_utc` from recipe config
+/// 3. Explicit `--timelock` CLI flags (highest priority override)
+fn resolve_timelocks(
+    file_cfg: Option<&PipelineEncryptConfig>,
+    cli_timelocks: &[String],
+) -> HashMap<u8, u64> {
+    let mut timelocks: HashMap<u8, u64> = file_cfg
+        .and_then(|c| c.manifest.as_ref())
+        .and_then(|m| m.custodian_timelocks.clone())
+        .unwrap_or_default();
+
+    if let Some(cfg) = file_cfg {
+        if let Some(custs) = &cfg.custodians {
+            for c in custs {
+                if let Some(ts) = c.timelock_utc {
+                    timelocks.insert(c.id, ts);
+                }
+            }
+        }
+    }
+
+    for t in cli_timelocks {
+        if let Some((id_str, ts_str)) = t.split_once(':') {
+            if let (Ok(id), Ok(ts)) = (id_str.parse::<u8>(), ts_str.parse::<u64>()) {
+                timelocks.insert(id, ts);
+            }
+        }
+    }
+
+    timelocks
+}
+
+fn validate_keyfile_share_id(
+    expected_custodian_id: u8,
+    share: &SecretShare,
+    keyfile_path: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if share.id != expected_custodian_id {
+        return Err(format!(
+            "Custodian ID mismatch for keyfile '{}': specified custodian {}, but keyfile contains share for custodian {}",
+            keyfile_path, expected_custodian_id, share.id
+        )
+        .into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use denc_core::inspect_container;
+
+    struct TestTempDir(PathBuf);
+
+    impl TestTempDir {
+        fn new(prefix: &str) -> Self {
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "dualcrypt_{}_{}_{}",
+                prefix,
+                std::process::id(),
+                unique
+            ));
+            std::fs::create_dir_all(&path).expect("failed to create test temp dir");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn test_resolve_timelocks_merges_custodian_timelock_utc_and_cli_overrides() {
+        let json_recipe = r#"{
+            "custodians": [
+                { "id": 1, "label": "Alice", "auth_type": "passphrase", "passphrase": "One" },
+                { "id": 2, "label": "Bob", "auth_type": "keyfile", "timelock_utc": 2000000000 },
+                { "id": 3, "label": "Carol", "auth_type": "keyfile", "timelock_utc": 2100000000 }
+            ]
+        }"#;
+        let cfg = parse_encrypt_config(json_recipe).expect("JSON recipe should parse");
+        let resolved = resolve_timelocks(Some(&cfg), &["3:2500000000".to_string()]);
+        assert_eq!(resolved.get(&1), None);
+        assert_eq!(resolved.get(&2), Some(&2_000_000_000));
+        assert_eq!(resolved.get(&3), Some(&2_500_000_000));
+
+        let yaml_recipe = r#"
+custodians:
+  - id: 1
+    label: Alice
+    auth_type: passphrase
+    passphrase: One
+  - id: 2
+    label: Bob
+    auth_type: keyfile
+    timelock_utc: 2200000000
+"#;
+        let yaml_cfg = parse_encrypt_config(yaml_recipe).expect("YAML recipe should parse");
+        let yaml_resolved = resolve_timelocks(Some(&yaml_cfg), &[]);
+        assert_eq!(yaml_resolved.get(&2), Some(&2_200_000_000));
+    }
+
+    #[tokio::test]
+    async fn test_recipe_custodian_timelock_utc_persisted_and_enforced_on_decrypt() {
+        let dir = TestTempDir::new("recipe_timelock");
+        let input_path = dir.path().join("secret.txt");
+        let output_path = dir.path().join("recipe_locked.denc");
+        let decrypted_path = dir.path().join("out.txt");
+        let key_dir = dir.path().join("keys");
+        let recipe_path = dir.path().join("recipe.json");
+
+        std::fs::write(&input_path, b"RECIPE TIMELOCK CANARY").unwrap();
+
+        let future_ts = 4_070_908_800u64; // Jan 1, 2099
+        let recipe_json = serde_json::json!({
+            "input": input_path,
+            "output": output_path,
+            "threshold_k": 2,
+            "total_n": 2,
+            "key_dir": key_dir,
+            "custodians": [
+                { "id": 1, "label": "Alice", "auth_type": "passphrase", "passphrase": "PassOne123" },
+                { "id": 2, "label": "Bob", "auth_type": "keyfile", "timelock_utc": future_ts }
+            ]
+        });
+        std::fs::write(&recipe_path, serde_json::to_string_pretty(&recipe_json).unwrap()).unwrap();
+
+        let enc_args = EncryptArgs {
+            input: None,
+            output: None,
+            config: Some(recipe_path),
+            threshold: None,
+            total: None,
+            cipher: None,
+            passphrases: vec![],
+            pqc_custodians: vec![],
+            custodians: vec![],
+            key_dir: None,
+            author_signing_key: None,
+            author_label: None,
+            classification: None,
+            purpose: None,
+            organization: None,
+            timelocks: vec![],
+            json: false,
+            quiet: true,
+        };
+        handle_encrypt(enc_args)
+            .await
+            .expect("handle_encrypt with recipe timelock_utc should succeed");
+
+        let inspection = inspect_container(&output_path).expect("inspect_container failed");
+        let manifest = inspection.manifest.expect("manifest should be present");
+        let timelocks = manifest
+            .custodian_timelocks
+            .expect("custodian_timelocks should be populated");
+        assert_eq!(timelocks.get(&2), Some(&future_ts));
+
+        let bob_keyfile = key_dir.join("custodian_2.dkey");
+        assert!(bob_keyfile.exists(), "expected Bob's .dkey file");
+
+        // 1. Decrypt with custodian 2 must fail due to active timelock
+        let dec_args = DecryptArgs {
+            input: Some(output_path.clone()),
+            output: Some(decrypted_path.clone()),
+            config: None,
+            passphrases: vec!["1:PassOne123".to_string()],
+            keyfiles: vec![format!("2:{}", bob_keyfile.display())],
+            pqc_keys: vec![],
+            overwrite: true,
+            json: false,
+            quiet: true,
+        };
+        let err = handle_decrypt(dec_args)
+            .await
+            .expect_err("Locked recipe container must reject decrypt");
+        assert!(
+            err.to_string().contains("time-locked"),
+            "Expected timelock error, got: {}",
+            err
+        );
+
+        // 2. Decrypt with spoofed custodian 99 must fail with custodian ID mismatch
+        let spoof_args = DecryptArgs {
+            input: Some(output_path),
+            output: Some(decrypted_path),
+            config: None,
+            passphrases: vec!["1:PassOne123".to_string()],
+            keyfiles: vec![format!("99:{}", bob_keyfile.display())],
+            pqc_keys: vec![],
+            overwrite: true,
+            json: false,
+            quiet: true,
+        };
+        let err = handle_decrypt(spoof_args)
+            .await
+            .expect_err("Spoofed custodian ID must be rejected by CLI");
+        assert!(
+            err.to_string().contains("Custodian ID mismatch"),
+            "Expected Custodian ID mismatch error, got: {}",
+            err
+        );
+    }
 }

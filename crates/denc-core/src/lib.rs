@@ -510,6 +510,76 @@ pub struct CustodianCredential {
     pub pqc_private_key_base64: Option<String>,
 }
 
+/// Validates Dead Man's Quorum timelocks and direct share custodian ID bindings.
+///
+/// Enforces that:
+/// 1. Every `direct_share` matches its declared `cred.custodian_id` (preventing ID spoofing).
+/// 2. If `header.manifest.custodian_timelocks` is present, no supplied `cred.custodian_id`,
+///    `direct_share.id`, or recovered `SecretShare.id` has an active timelock (`current_timestamp_utc < unlock_time`).
+///
+/// # Security Note
+/// Client-side UTC timestamp checks are advisory against an adversary who controls the local OS
+/// or browser clock. This helper ensures consistent software enforcement across CLI, Desktop,
+/// and WebAssembly decryption paths.
+pub fn validate_timelocks(
+    header: &DencHeader,
+    credentials: &[CustodianCredential],
+    recovered_shares: &[SecretShare],
+    current_timestamp_utc: u64,
+) -> Result<(), DencError> {
+    for cred in credentials {
+        if let Some(share) = &cred.direct_share {
+            if share.id != cred.custodian_id {
+                return Err(DencError::CustodianIdMismatch {
+                    expected: cred.custodian_id,
+                    actual: share.id,
+                });
+            }
+        }
+    }
+
+    if let Some(manifest) = &header.manifest {
+        if let Some(timelocks) = &manifest.custodian_timelocks {
+            for cred in credentials {
+                if let Some(&unlock_time) = timelocks.get(&cred.custodian_id) {
+                    if current_timestamp_utc < unlock_time {
+                        return Err(DencError::TimelockActive {
+                            custodian_id: cred.custodian_id,
+                            unlock_time,
+                            current_time: current_timestamp_utc,
+                        });
+                    }
+                }
+                if let Some(share) = &cred.direct_share {
+                    if let Some(&unlock_time) = timelocks.get(&share.id) {
+                        if current_timestamp_utc < unlock_time {
+                            return Err(DencError::TimelockActive {
+                                custodian_id: share.id,
+                                unlock_time,
+                                current_time: current_timestamp_utc,
+                            });
+                        }
+                    }
+                }
+            }
+
+            for share in recovered_shares {
+                if let Some(&unlock_time) = timelocks.get(&share.id) {
+                    if current_timestamp_utc < unlock_time {
+                        return Err(DencError::TimelockActive {
+                            custodian_id: share.id,
+                            unlock_time,
+                            current_time: current_timestamp_utc,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
 fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
     reader: &mut R,
     writer: &mut W,
@@ -529,30 +599,16 @@ fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
 
     let total_cipher_payload = total_input_bytes.saturating_sub(header_bytes_len as u64);
 
-    // Enforce Time-Locked Recovery Shares (Dead Man's Quorum)
-    if let Some(manifest) = &header.manifest {
-        if let Some(timelocks) = &manifest.custodian_timelocks {
-            for cred in &credentials {
-                if let Some(&unlock_time) = timelocks.get(&cred.custodian_id) {
-                    if current_timestamp_utc < unlock_time {
-                        return Err(DencError::TimelockActive {
-                            custodian_id: cred.custodian_id,
-                            unlock_time,
-                            current_time: current_timestamp_utc,
-                        });
-                    }
-                }
-            }
-        }
-    }
+    // Fail fast on mismatched direct share IDs or active timelocks before KDF / ML-KEM work
+    validate_timelocks(&header, &credentials, &[], current_timestamp_utc)?;
 
     let mut recovered_shares = Vec::new();
     let mut dek = [0u8; 32];
 
     let result = (|| -> Result<u64, DencError> {
-        for cred in credentials {
-            if let Some(share) = cred.direct_share {
-                recovered_shares.push(share);
+        for cred in &credentials {
+            if let Some(share) = &cred.direct_share {
+                recovered_shares.push(share.clone());
                 continue;
             }
 
@@ -609,6 +665,9 @@ fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
                 }
             }
         }
+
+        // Re-validate timelocks against every recovered share.id (direct, passphrase, ML-KEM)
+        validate_timelocks(&header, &credentials, &recovered_shares, current_timestamp_utc)?;
 
         if (recovered_shares.len() as u8) < header.threshold_k {
             return Err(DencError::InsufficientShares {
@@ -1591,5 +1650,130 @@ mod tests {
             bf_err
         );
         assert!(bf_output.is_empty(), "No plaintext bytes may be written");
+    }
+
+    #[test]
+    fn test_decrypt_file_rejects_spoofed_direct_share_custodian_id_and_active_share_timelock() {
+        use std::collections::HashMap;
+
+        let input_file = NamedTempFile::new().unwrap();
+        let encrypted_file = NamedTempFile::new().unwrap();
+        let decrypted_file = NamedTempFile::new().unwrap();
+
+        let original_data = b"CANARY TIMELOCK SPOOF TEST PAYLOAD";
+        std::fs::write(input_file.path(), original_data).unwrap();
+
+        let future_timelock_utc = 4070908800; // Jan 1, 2099
+        let mut timelocks = HashMap::new();
+        timelocks.insert(2, future_timelock_utc);
+
+        let manifest = DencManifest {
+            classification: "TOP_SECRET".to_string(),
+            purpose: Some("Spoof Regression".to_string()),
+            organization: None,
+            created_at_utc: 1771935000,
+            original_filename: Some("canary.txt".to_string()),
+            is_directory: None,
+            custodian_timelocks: Some(timelocks),
+        };
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(1024),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Alice".to_string(),
+                    auth_type: AuthType::Passphrase,
+                    passphrase: Some("PassOne123".to_string()),
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Bob".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: None,
+            author_label: None,
+            manifest: Some(manifest),
+        };
+
+        let enc_res = encrypt_file(
+            input_file.path(),
+            encrypted_file.path(),
+            params,
+            |_, _| {},
+            None,
+        )
+        .expect("Encryption failed");
+
+        let bob_share = enc_res.exported_shares[0].share.clone().unwrap();
+        assert_eq!(bob_share.id, 2);
+
+        // 1. Attempt to bypass timelock by supplying Bob's share (id=2) under spoofed custodian_id=99
+        let spoofed_creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: Some("PassOne123".to_string()),
+                direct_share: None,
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 99,
+                passphrase: None,
+                direct_share: Some(bob_share.clone()),
+                pqc_private_key_base64: None,
+            },
+        ];
+
+        let err = decrypt_file(
+            encrypted_file.path(),
+            decrypted_file.path(),
+            spoofed_creds,
+            |_, _| {},
+            None,
+        )
+        .expect_err("Spoofed custodian_id on direct_share must be rejected");
+
+        assert!(
+            matches!(
+                err,
+                DencError::CustodianIdMismatch {
+                    expected: 99,
+                    actual: 2
+                }
+            ),
+            "Expected CustodianIdMismatch(99, 2), got: {:?}",
+            err
+        );
+
+        // 2. Verify validate_timelocks rejects any recovered share whose share.id is time-locked
+        let mut reader = BufReader::new(File::open(encrypted_file.path()).unwrap());
+        let (header, _, _) = DencHeader::deserialize(&mut reader).unwrap();
+        let unlocked_cred = vec![CustodianCredential {
+            custodian_id: 1,
+            passphrase: Some("PassOne123".to_string()),
+            direct_share: None,
+            pqc_private_key_base64: None,
+        }];
+        let err = validate_timelocks(&header, &unlocked_cred, &[bob_share], 1_700_000_000)
+            .expect_err("Recovered share with active timelock must be rejected");
+        assert!(
+            matches!(
+                err,
+                DencError::TimelockActive {
+                    custodian_id: 2,
+                    unlock_time,
+                    current_time: 1_700_000_000
+                } if unlock_time == future_timelock_utc
+            ),
+            "Expected TimelockActive for recovered share.id=2, got: {:?}",
+            err
+        );
     }
 }
