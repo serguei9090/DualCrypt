@@ -56,6 +56,9 @@ pub enum DencError {
         current_time: u64,
     },
 
+    #[error("Author ML-DSA-65 signature verification failed: container header is forged or tampered")]
+    InvalidSignature,
+
     #[error("General error: {0}")]
     Custom(String),
 }

@@ -88,28 +88,37 @@ pub struct CustodianInspection {
     pub timelock_not_before_utc: Option<u64>,
 }
 
+/// Verifies the optional ML-DSA-65 signature block attached to a `.denc` container header.
+///
+/// Returns:
+/// - `Ok(None)` when `header.signature_block` is `None` (unsigned v1/v2 container).
+/// - `Ok(Some(true))` when `header.signature_block` is present and cryptographically valid.
+/// - `Ok(Some(false))` when `header.signature_block` is present and invalid or malformed.
+/// - `Err(DencError)` if re-serializing the unsigned header fails.
+pub fn verify_header_signature(header: &DencHeader) -> Result<Option<bool>, DencError> {
+    let Some(sig) = &header.signature_block else {
+        return Ok(None);
+    };
+
+    let mut unsigned_header = header.clone();
+    unsigned_header.signature_block = None;
+    let (_, draft_digest) = unsigned_header.serialize()?;
+
+    let is_valid = pqc::verify_signature_ml_dsa(
+        &sig.author_public_key_base64,
+        &draft_digest,
+        &sig.signature_base64,
+    )
+    .unwrap_or(false);
+
+    Ok(Some(is_valid))
+}
+
 /// Inspects a .denc container stream without decrypting payload
 pub fn inspect_stream<R: Read>(reader: &mut R) -> Result<HeaderInspection, DencError> {
     let (header, _, _) = DencHeader::deserialize(reader)?;
 
-    let is_signature_valid = if let Some(sig) = &header.signature_block {
-        let mut unsigned_header = header.clone();
-        unsigned_header.signature_block = None;
-        if let Ok((_, draft_digest)) = unsigned_header.serialize() {
-            Some(
-                pqc::verify_signature_ml_dsa(
-                    &sig.author_public_key_base64,
-                    &draft_digest,
-                    &sig.signature_base64,
-                )
-                .unwrap_or(false),
-            )
-        } else {
-            Some(false)
-        }
-    } else {
-        None
-    };
+    let is_signature_valid = verify_header_signature(&header).unwrap_or(Some(false));
 
     let timelocks_map = header
         .manifest
@@ -511,6 +520,13 @@ fn decrypt_stream_inner<R: Read, W: Write, F: FnMut(u64, u64)>(
     cancel_flag: Option<Arc<AtomicBool>>,
 ) -> Result<(u64, DencHeader), DencError> {
     let (header, header_digest, header_bytes_len) = DencHeader::deserialize(reader)?;
+
+    // Fail closed on invalid or forged ML-DSA-65 signatures before KDF or payload decryption
+    match verify_header_signature(&header) {
+        Ok(None) | Ok(Some(true)) => {}
+        Ok(Some(false)) | Err(_) => return Err(DencError::InvalidSignature),
+    }
+
     let total_cipher_payload = total_input_bytes.saturating_sub(header_bytes_len as u64);
 
     // Enforce Time-Locked Recovery Shares (Dead Man's Quorum)
@@ -1399,5 +1415,181 @@ mod tests {
 
         assert_eq!(dec_bytes, original_data.len() as u64);
         assert_eq!(decrypted_output, original_data);
+    }
+
+    #[test]
+    fn test_signed_container_decrypts_and_forged_signature_fails_closed() {
+        use crate::pqc::generate_ml_dsa_keypair;
+        use std::io::Cursor;
+
+        let input_file = NamedTempFile::new().unwrap();
+        let encrypted_file = NamedTempFile::new().unwrap();
+        let decrypted_file = NamedTempFile::new().unwrap();
+
+        let original_data = b"SENSITIVE SIGNED PAYLOAD FOR FAIL-CLOSED VERIFICATION".repeat(16);
+        std::fs::write(input_file.path(), &original_data).unwrap();
+
+        let signing_keypair = generate_ml_dsa_keypair().expect("ML-DSA keygen failed");
+
+        let params = EncryptionParams {
+            cipher: CipherSuite::Aes256Gcm,
+            threshold_k: 2,
+            total_n: 2,
+            chunk_size: Some(1024),
+            custodians: vec![
+                CustodianInput {
+                    custodian_id: 1,
+                    label: "Custodian 1".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+                CustodianInput {
+                    custodian_id: 2,
+                    label: "Custodian 2".to_string(),
+                    auth_type: AuthType::KeyFile,
+                    passphrase: None,
+                    public_key_base64: None,
+                },
+            ],
+            author_signing_key_base64: Some(signing_keypair.private_key_base64.clone()),
+            author_label: Some("Chief Security Officer".to_string()),
+            manifest: None,
+        };
+
+        let enc_res = encrypt_file(
+            input_file.path(),
+            encrypted_file.path(),
+            params,
+            |_, _| {},
+            None,
+        )
+        .expect("Signed encryption failed");
+
+        let share1 = enc_res.exported_shares[0].share.clone().unwrap();
+        let share2 = enc_res.exported_shares[1].share.clone().unwrap();
+
+        let creds = vec![
+            CustodianCredential {
+                custodian_id: 1,
+                passphrase: None,
+                direct_share: Some(share1.clone()),
+                pqc_private_key_base64: None,
+            },
+            CustodianCredential {
+                custodian_id: 2,
+                passphrase: None,
+                direct_share: Some(share2.clone()),
+                pqc_private_key_base64: None,
+            },
+        ];
+
+        // 1. Valid signed container decrypts normally
+        let dec_bytes = decrypt_file(
+            encrypted_file.path(),
+            decrypted_file.path(),
+            creds.clone(),
+            |_, _| {},
+            None,
+        )
+        .expect("Valid signed container should decrypt");
+        assert_eq!(dec_bytes, original_data.len() as u64);
+        assert_eq!(std::fs::read(decrypted_file.path()).unwrap(), original_data);
+
+        // 2. Forged signature block with matching AEAD header AAD digest must fail closed
+        let valid_bytes = std::fs::read(encrypted_file.path()).unwrap();
+        let mut cursor = Cursor::new(valid_bytes.as_slice());
+        let (mut forged_header, _, _) = DencHeader::deserialize(&mut cursor).unwrap();
+        forged_header.signature_block = Some(DencSignatureBlock {
+            algorithm: "NIST-FIPS-204-ML-DSA-65".to_string(),
+            author_label: "Forged Executive".to_string(),
+            author_public_key_base64: signing_keypair.public_key_base64.clone(),
+            signature_base64: "AAAA".to_string(),
+        });
+
+        let dek_vec = combine_shares(&[share1, share2]).unwrap();
+        let mut dek = [0u8; 32];
+        dek.copy_from_slice(&dek_vec);
+
+        let (forged_header_bytes, forged_header_digest) = forged_header.serialize().unwrap();
+        let mut forged_container = Vec::new();
+        forged_container.extend_from_slice(&forged_header_bytes);
+        let mut payload_cursor = Cursor::new(original_data.as_slice());
+        encrypt_stream_chunks(
+            &mut payload_cursor,
+            &mut forged_container,
+            &dek,
+            &forged_header.base_nonce,
+            forged_header.cipher_suite,
+            &forged_header_digest,
+            original_data.len() as u64,
+            forged_header.chunk_size as usize,
+            |_, _| {},
+            None,
+        )
+        .unwrap();
+
+        let forged_file = NamedTempFile::new().unwrap();
+        std::fs::write(forged_file.path(), &forged_container).unwrap();
+
+        let forged_inspection = inspect_container(forged_file.path()).unwrap();
+        assert_eq!(forged_inspection.is_signature_valid, Some(false));
+
+        let temp_out_dir = tempfile::tempdir().unwrap();
+        let forged_out_path = temp_out_dir.path().join("should_not_exist.txt");
+        let err = decrypt_file(
+            forged_file.path(),
+            &forged_out_path,
+            creds.clone(),
+            |_, _| {},
+            None,
+        )
+        .expect_err("Forged signature container must fail closed");
+        assert!(
+            matches!(err, DencError::InvalidSignature),
+            "Expected DencError::InvalidSignature, got {:?}",
+            err
+        );
+        assert!(
+            !forged_out_path.exists(),
+            "Plaintext output file must not be written when signature verification fails"
+        );
+
+        // 3. Bit-flipped signature in the original container must fail closed with InvalidSignature
+        let mut bitflipped_bytes = valid_bytes.clone();
+        let sig_b64 = enc_res
+            .author_signature_block
+            .as_ref()
+            .unwrap()
+            .signature_base64
+            .as_bytes();
+        let sig_pos = bitflipped_bytes
+            .windows(sig_b64.len())
+            .position(|w| w == sig_b64)
+            .expect("Expected signature bytes in container");
+        bitflipped_bytes[sig_pos + 4] = if bitflipped_bytes[sig_pos + 4] == b'A' {
+            b'B'
+        } else {
+            b'A'
+        };
+
+        let mut bf_cursor = Cursor::new(bitflipped_bytes.as_slice());
+        let mut bf_output = Vec::new();
+        let bf_err = decrypt_stream(
+            &mut bf_cursor,
+            &mut bf_output,
+            bitflipped_bytes.len() as u64,
+            creds,
+            0,
+            |_, _| {},
+            None,
+        )
+        .expect_err("Bit-flipped signature must fail closed");
+        assert!(
+            matches!(bf_err, DencError::InvalidSignature),
+            "Expected DencError::InvalidSignature, got {:?}",
+            bf_err
+        );
+        assert!(bf_output.is_empty(), "No plaintext bytes may be written");
     }
 }
