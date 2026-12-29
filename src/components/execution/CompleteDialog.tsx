@@ -420,10 +420,10 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
       {/* Header */}
       <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
         <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400">
-          <CheckCircle2 className="h-6 w-6" />
+          <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
         </div>
         <div>
-          <h3 className="text-base font-bold text-slate-100">{title}</h3>
+          <h2 className="text-base font-bold text-slate-100">{title}</h2>
           <p className="text-xs text-slate-400">{message}</p>
         </div>
       </div>
@@ -573,9 +573,9 @@ export const CompleteDialog: React.FC<CompleteDialogProps> = ({
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h4 className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
+              <h3 className="text-xs font-semibold text-slate-200 uppercase tracking-wider">
                 Exported Custodian Key Shares & Tokens ({exportedShares.length} Slots)
-              </h4>
+              </h3>
               <p className="text-[11px] text-slate-400">
                 Download key files, copy public/private keys, or email directly. Optional PIN
                 protection encrypts key material.
