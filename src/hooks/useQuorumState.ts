@@ -164,6 +164,55 @@ export function useQuorumState(
           ? {
               ...c,
               isVerified: false,
+              verificationError: null,
+              isVerifying: false,
+            }
+          : c,
+      ),
+    );
+  };
+
+  const handleClearCustodian = (custodianId: number) => {
+    setCustodians((prev) =>
+      prev.map((c) =>
+        c.custodianId === custodianId
+          ? {
+              ...c,
+              isVerified: false,
+              isVerifying: false,
+              verificationError: null,
+              passphrase: undefined,
+              shareDataJson: undefined,
+              pqcPrivateKeyBase64: undefined,
+            }
+          : c,
+      ),
+    );
+  };
+
+  const setCustodianVerifying = (custodianId: number, isVerifying: boolean) => {
+    setCustodians((prev) =>
+      prev.map((c) =>
+        c.custodianId === custodianId
+          ? {
+              ...c,
+              isVerifying,
+              verificationError: isVerifying ? null : c.verificationError,
+            }
+          : c,
+      ),
+    );
+  };
+
+  const setCustodianError = (custodianId: number, error: string | null) => {
+    setCustodians((prev) =>
+      prev.map((c) =>
+        c.custodianId === custodianId
+          ? {
+              ...c,
+              isVerified: error ? false : c.isVerified,
+              isVerifying: false,
+              verificationError: error,
             }
           : c,
       ),
@@ -185,6 +234,8 @@ export function useQuorumState(
           ? {
               ...c,
               isVerified: true,
+              isVerifying: false,
+              verificationError: null,
               passphrase: data.passphrase,
               shareDataJson: data.keyFileContent,
               publicKeyBase64: data.publicKeyBase64,
@@ -240,6 +291,8 @@ export function useQuorumState(
       prev.map((c) => ({
         ...c,
         isVerified: false,
+        isVerifying: false,
+        verificationError: null,
         passphrase: undefined,
         shareDataJson: undefined,
         pqcPrivateKeyBase64: undefined,
@@ -259,6 +312,7 @@ export function useQuorumState(
       timelock_not_before_utc?: number;
     }>,
   ) => {
+    setResetKey((prev) => prev + 1);
     setThresholdK(k);
     setTotalN(n);
     setCipher(cipherSuite);
@@ -268,6 +322,8 @@ export function useQuorumState(
         label: it.label,
         authType: it.auth_type,
         isVerified: false,
+        isVerifying: false,
+        verificationError: null,
         timelockNotBeforeUtc: it.timelock_not_before_utc,
       })),
     );
@@ -289,6 +345,9 @@ export function useQuorumState(
     applyDefaults,
     handleUpdateSetup,
     handleUnlockCustodian,
+    handleClearCustodian,
+    setCustodianVerifying,
+    setCustodianError,
     handleCredentialSubmit,
     resetVerification,
     setFromHeaderCustodians,
