@@ -31,6 +31,8 @@ pub struct EncryptCustodianPayload {
 #[derive(Debug, Deserialize)]
 pub struct StartEncryptRequest {
     #[serde(default)]
+    pub job_id: Option<String>,
+    #[serde(default)]
     pub input_path: String,
     #[serde(default)]
     pub input_paths: Option<Vec<String>>,
@@ -64,6 +66,16 @@ impl StartEncryptRequest {
         } else {
             Vec::new()
         }
+    }
+
+    /// Returns the trimmed client-supplied `job_id` when non-empty, or generates a fresh UUID v4.
+    pub fn resolved_job_id(&self) -> String {
+        self.job_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
     }
 }
 
@@ -165,7 +177,7 @@ pub async fn start_encryption(
 ) -> Result<EncryptResponse, String> {
     let custodians = validate_encrypt_request(&request)?;
 
-    let job_id = uuid::Uuid::new_v4().to_string();
+    let job_id = request.resolved_job_id();
     let cancel_token = tokio_util::sync::CancellationToken::new();
     state.register_job(&job_id, cancel_token.clone()).await;
 
@@ -197,7 +209,7 @@ pub async fn start_encryption(
         cancel_flag_watcher.store(true, Ordering::Relaxed);
     });
 
-    let result = tokio::task::spawn_blocking(move || {
+    let task_result = tokio::task::spawn_blocking(move || {
         let start_time = Instant::now();
         let mut last_emit = Instant::now();
 
@@ -248,11 +260,13 @@ pub async fn start_encryption(
             Some(cancel_flag),
         )
     })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .await;
 
     state.finish_job(&job_id).await;
+
+    let result = task_result
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
 
     Ok(EncryptResponse {
         job_id,
@@ -268,6 +282,7 @@ mod tests {
 
     fn make_base_request() -> StartEncryptRequest {
         StartEncryptRequest {
+            job_id: None,
             input_path: "/tmp/in.pdf".to_string(),
             input_paths: None,
             output_path: "/tmp/in.pdf.denc".to_string(),
@@ -356,5 +371,40 @@ mod tests {
         req.input_paths = Some(vec![]);
         let err = validate_encrypt_request(&req).unwrap_err();
         assert!(err.contains("At least one input file or folder path"));
+    }
+
+    #[test]
+    fn resolves_explicit_job_id_and_trims_whitespace() {
+        let mut req = make_base_request();
+        req.job_id = Some("  client-encrypt-uuid-123  ".to_string());
+        assert_eq!(req.resolved_job_id(), "client-encrypt-uuid-123");
+    }
+
+    #[test]
+    fn falls_back_to_uuid_when_job_id_is_missing_or_blank() {
+        let mut req = make_base_request();
+        let generated_from_none = req.resolved_job_id();
+        assert!(uuid::Uuid::parse_str(&generated_from_none).is_ok());
+
+        req.job_id = Some("   ".to_string());
+        let generated_from_blank = req.resolved_job_id();
+        assert!(uuid::Uuid::parse_str(&generated_from_blank).is_ok());
+        assert_ne!(generated_from_none, generated_from_blank);
+    }
+
+    #[tokio::test]
+    async fn app_state_cancels_registered_encrypt_job_by_resolved_id() {
+        let mut req = make_base_request();
+        req.job_id = Some("encrypt-job-42".to_string());
+        let job_id = req.resolved_job_id();
+
+        let state = AppState::new();
+        let token = tokio_util::sync::CancellationToken::new();
+        state.register_job(&job_id, token.clone()).await;
+
+        assert!(!token.is_cancelled());
+        assert!(state.abort_job(&job_id).await.is_ok());
+        assert!(token.is_cancelled());
+        assert!(state.abort_job(&job_id).await.is_err());
     }
 }

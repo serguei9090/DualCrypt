@@ -19,6 +19,7 @@ export interface EncryptCustodianRequest {
 }
 
 export interface StartEncryptRequest {
+  job_id?: string;
   input_path: string;
   input_paths?: string[];
   output_path: string;
@@ -48,6 +49,7 @@ export interface DecryptCredentialRequest {
 }
 
 export interface StartDecryptRequest {
+  job_id?: string;
   input_path: string;
   output_path: string;
   credentials: DecryptCredentialRequest[];

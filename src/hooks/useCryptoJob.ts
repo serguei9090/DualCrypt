@@ -3,15 +3,22 @@ import { getRuntimeCapabilities } from "../lib/capabilities";
 import { cancelJob } from "../lib/tauri";
 import type { ProgressPayload } from "../types/ipc";
 
-export function useCryptoJob() {
+export interface UseCryptoJobOptions {
+  cancelJobFn?: (jobId: string) => Promise<void>;
+}
+
+export function useCryptoJob(options?: UseCryptoJobOptions) {
+  const cancelJobImpl = options?.cancelJobFn ?? cancelJob;
   const [isRunning, setIsRunning] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [progress, setProgress] = useState<ProgressPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
   const cancelledRef = useRef(false);
 
   const startJob = useCallback((jobId: string) => {
     cancelledRef.current = false;
+    activeJobIdRef.current = jobId;
     setIsRunning(true);
     setActiveJobId(jobId);
     setError(null);
@@ -31,15 +38,22 @@ export function useCryptoJob() {
 
   const updateProgress = useCallback((payload: ProgressPayload) => {
     if (cancelledRef.current) return;
+    const payloadJobId = payload.job_id?.trim();
+    if (payloadJobId && payloadJobId !== activeJobIdRef.current) {
+      activeJobIdRef.current = payloadJobId;
+      setActiveJobId(payloadJobId);
+    }
     setProgress(payload);
   }, []);
 
   const finishJob = useCallback(() => {
+    activeJobIdRef.current = null;
     setIsRunning(false);
     setActiveJobId(null);
   }, []);
 
   const failJob = useCallback((err: string) => {
+    activeJobIdRef.current = null;
     setIsRunning(false);
     setActiveJobId(null);
     if (!cancelledRef.current) {
@@ -48,20 +62,32 @@ export function useCryptoJob() {
   }, []);
 
   const abortActiveJob = useCallback(async () => {
-    if (activeJobId) {
-      cancelledRef.current = true;
-      await cancelJob(activeJobId);
+    const jobId = activeJobIdRef.current;
+    if (!jobId) return;
+
+    activeJobIdRef.current = null;
+    cancelledRef.current = true;
+    const { supportsMemoryLock } = getRuntimeCapabilities();
+    const cancelledMessage = supportsMemoryLock
+      ? "Operation cancelled and memory zeroized."
+      : "Operation cancelled.";
+
+    try {
+      await cancelJobImpl(jobId);
+      setError(cancelledMessage);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err ?? "");
+      setError(detail ? `${cancelledMessage} (${detail})` : cancelledMessage);
+    } finally {
+      activeJobIdRef.current = null;
       setIsRunning(false);
       setActiveJobId(null);
-      const { supportsMemoryLock } = getRuntimeCapabilities();
-      setError(
-        supportsMemoryLock ? "Operation cancelled and memory zeroized." : "Operation cancelled.",
-      );
     }
-  }, [activeJobId]);
+  }, [cancelJobImpl]);
 
   return {
     isRunning,
+    activeJobId,
     progress,
     error,
     startJob,

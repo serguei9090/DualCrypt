@@ -73,6 +73,13 @@ interface CompletionData {
   decryptedFilename?: string;
 }
 
+function createJobId(prefix: "encrypt" | "decrypt"): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ActiveTab>("encrypt");
 
@@ -261,9 +268,10 @@ export const App: React.FC = () => {
     }
 
     try {
+      const jobId = createJobId("encrypt");
       setActiveJobTab("encrypt");
       setErrorTab(null);
-      job.startJob("encrypt-job");
+      job.startJob(jobId);
 
       const timelocksMap: Record<number, number> = {};
       for (const c of encryptQuorum.custodians) {
@@ -280,6 +288,7 @@ export const App: React.FC = () => {
 
       const res = await executeEncryption(
         {
+          job_id: jobId,
           input_path: encryptFilePath,
           output_path: outputPath,
           cipher: encryptQuorum.cipher,
@@ -385,9 +394,10 @@ export const App: React.FC = () => {
     }
 
     try {
+      const jobId = createJobId("decrypt");
       setActiveJobTab("decrypt");
       setErrorTab(null);
-      job.startJob("decrypt-job");
+      job.startJob(jobId);
 
       let fileBytes: Uint8Array | undefined;
       if (!isTauriEnvironment() && decryptRawFile) {
@@ -396,6 +406,7 @@ export const App: React.FC = () => {
 
       const res = await executeDecryption(
         {
+          job_id: jobId,
           input_path: decryptFilePath,
           output_path: targetOutputPath,
           credentials: decryptQuorum.custodians.map((c) => ({

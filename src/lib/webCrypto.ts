@@ -201,7 +201,7 @@ export async function executeWebEncryption(
   // Terminate any stale job worker before starting a new one
   cancelWebCryptoJob();
 
-  const jobId = "encrypt-job";
+  const jobId = request.job_id?.trim() || "encrypt-job";
   const jobWorker = new ManagedWasmWorker();
   activeJobWorker = jobWorker;
   activeJobId = jobId;
@@ -365,7 +365,7 @@ export async function executeWebDecryption(
 
   cancelWebCryptoJob();
 
-  const jobId = "decrypt-job";
+  const jobId = request.job_id?.trim() || "decrypt-job";
   const jobWorker = new ManagedWasmWorker();
   activeJobWorker = jobWorker;
   activeJobId = jobId;
