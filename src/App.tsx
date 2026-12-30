@@ -32,6 +32,7 @@ import { ThresholdMeter } from "./components/quorum/ThresholdMeter";
 import { SettingsTab } from "./components/settings/SettingsTab";
 import { AlertBanner } from "./components/ui/AlertBanner";
 import { StatusMessage } from "./components/ui/StatusMessage";
+import { TabPanel, Tabs } from "./components/ui/Tabs";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
 import { useRuntimeCapabilities } from "./lib/capabilities";
@@ -748,80 +749,85 @@ export const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#080b13] text-slate-100 cyber-grid flex flex-col font-sans">
       <Header activeTab={activeTab} onTabChange={handleTabChange} disabled={job.isRunning} />
-      <TabNav
-        activeTab={activeTab}
-        unsavedEncryptSharesCount={unsavedEncryptSharesCount}
-        disabled={job.isRunning}
-      />
+      <Tabs
+        value={activeTab}
+        onValueChange={handleTabChange}
+        idPrefix="primary-tabs"
+        fallbackTabbableValue={activeTab === "settings" ? "encrypt" : undefined}
+      >
+        <TabNav
+          activeTab={activeTab}
+          unsavedEncryptSharesCount={unsavedEncryptSharesCount}
+          disabled={job.isRunning}
+        />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
-        {/* Browser WebAssembly Runtime Notice Strip */}
-        {!capabilities.isDesktop &&
-          (capabilities.wasmStatus === "error" ? (
-            <AlertBanner className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2.5 text-xs text-rose-200">
-                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
-                <span>
-                  <span className="font-semibold text-rose-300">
-                    WebAssembly Crypto Core Failed to Initialize:
-                  </span>{" "}
-                  {capabilities.wasmError ||
-                    "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
-                </span>
+        <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
+          {/* Browser WebAssembly Runtime Notice Strip */}
+          {!capabilities.isDesktop &&
+            (capabilities.wasmStatus === "error" ? (
+              <AlertBanner className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-2.5 text-xs text-rose-200">
+                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                  <span>
+                    <span className="font-semibold text-rose-300">
+                      WebAssembly Crypto Core Failed to Initialize:
+                    </span>{" "}
+                    {capabilities.wasmError ||
+                      "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
+                  </span>
+                </div>
+              </AlertBanner>
+            ) : (
+              <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
+                <p className="text-[11px] text-slate-300 truncate">
+                  <span className="font-semibold text-cyan-300">Browser WebAssembly Mode:</span>{" "}
+                  Local Argon2id, XChaCha20, and post-quantum crypto active. OS memory locking, SMTP
+                  relay, and local server require the Desktop App.
+                </p>
+                <button
+                  type="button"
+                  disabled={job.isRunning}
+                  onClick={() => handleTabChange("settings")}
+                  className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Learn more
+                </button>
               </div>
-            </AlertBanner>
-          ) : (
-            <div className="w-full bg-slate-900/80 border border-slate-800 border-l-2 border-l-cyan-400/80 rounded-md px-4 py-2 flex items-center justify-between gap-4">
-              <p className="text-[11px] text-slate-300 truncate">
-                <span className="font-semibold text-cyan-300">Browser WebAssembly Mode:</span> Local
-                Argon2id, XChaCha20, and post-quantum crypto active. OS memory locking, SMTP relay,
-                and local server require the Desktop App.
-              </p>
+            ))}
+
+          {/* Error Alert */}
+          {showErrorBanner && (
+            <AlertBanner className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
+              <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
+              <div className="flex-1 font-mono">{job.error}</div>
               <button
                 type="button"
-                disabled={job.isRunning}
-                onClick={() => handleTabChange("settings")}
-                className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => {
+                  job.setError(null);
+                  setErrorTab(null);
+                }}
+                className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
               >
-                Learn more
+                Dismiss
               </button>
-            </div>
-          ))}
+            </AlertBanner>
+          )}
 
-        {/* Error Alert */}
-        {showErrorBanner && (
-          <AlertBanner className="rounded-2xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-300 flex items-center gap-3 backdrop-blur-md">
-            <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
-            <div className="flex-1 font-mono">{job.error}</div>
-            <button
-              type="button"
-              onClick={() => {
-                job.setError(null);
-                setErrorTab(null);
+          {/* Live Streaming Execution */}
+          {job.isRunning && job.progress && (
+            <LiveCryptoProgress
+              progress={job.progress}
+              fileName={activeJobFileName}
+              onAbort={async () => {
+                await job.abortActiveJob();
+                setActiveJobTab(null);
               }}
-              className="text-rose-400 hover:text-rose-200 underline font-semibold cursor-pointer focus-visible:ring-1 focus-visible:ring-rose-500 focus-visible:outline-none rounded"
-            >
-              Dismiss
-            </button>
-          </AlertBanner>
-        )}
+            />
+          )}
 
-        {/* Live Streaming Execution */}
-        {job.isRunning && job.progress && (
-          <LiveCryptoProgress
-            progress={job.progress}
-            fileName={activeJobFileName}
-            onAbort={async () => {
-              await job.abortActiveJob();
-              setActiveJobTab(null);
-            }}
-          />
-        )}
-
-        {!job.isRunning && (
-          <>
-            {/* 1. ENCRYPT TAB */}
-            {activeTab === "encrypt" &&
+          {/* 1. ENCRYPT TAB */}
+          <TabPanel value="encrypt" className="focus:outline-none">
+            {!job.isRunning &&
               (encryptCompletionData ? (
                 <>
                   <CompleteDialog
@@ -1117,9 +1123,11 @@ export const App: React.FC = () => {
                   )}
                 </div>
               ))}
+          </TabPanel>
 
-            {/* 2. DECRYPT TAB */}
-            {activeTab === "decrypt" &&
+          {/* 2. DECRYPT TAB */}
+          <TabPanel value="decrypt" className="focus:outline-none">
+            {!job.isRunning &&
               (decryptCompletionData ? (
                 <CompleteDialog
                   title={decryptCompletionData.title}
@@ -1239,18 +1247,22 @@ export const App: React.FC = () => {
                   )}
                 </div>
               ))}
+          </TabPanel>
 
-            {/* 3. KEY TOOLS & ESCROW TAB */}
-            {activeTab === "keytools" && <KeyEscrowView />}
+          {/* 3. KEY TOOLS & ESCROW TAB */}
+          <TabPanel value="keytools" className="focus:outline-none">
+            {!job.isRunning && <KeyEscrowView />}
+          </TabPanel>
 
-            {/* 4. ACTIVITY & AUDIT HISTORY TAB */}
-            {activeTab === "history" && <AuditHistoryView />}
+          {/* 4. ACTIVITY & AUDIT HISTORY TAB */}
+          <TabPanel value="history" className="focus:outline-none">
+            {!job.isRunning && <AuditHistoryView />}
+          </TabPanel>
 
-            {/* 5. SETTINGS & EMAIL DISPATCH TAB */}
-            {activeTab === "settings" && <SettingsTab />}
-          </>
-        )}
-      </main>
+          {/* 5. SETTINGS & EMAIL DISPATCH TAB */}
+          {!job.isRunning && activeTab === "settings" && <SettingsTab />}
+        </main>
+      </Tabs>
     </div>
   );
 };

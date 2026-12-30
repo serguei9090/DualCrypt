@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { LiveAnnouncerProvider } from "./components/ui/LiveAnnouncer";
 import "./index.css";
 
@@ -9,7 +10,9 @@ if (rootElement) {
   ReactDOM.createRoot(rootElement).render(
     <React.StrictMode>
       <LiveAnnouncerProvider>
-        <App />
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
       </LiveAnnouncerProvider>
     </React.StrictMode>,
   );
