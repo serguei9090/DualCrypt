@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { useRuntimeCapabilities } from "../../lib/capabilities";
+import { isCryptoRuntimeReady, useRuntimeCapabilities } from "../../lib/capabilities";
 import {
   generateMlDsaKeypair,
   generatePqcKeypair,
@@ -38,6 +38,7 @@ import { StatusMessage } from "../ui/StatusMessage";
 
 export const KeyEscrowView: React.FC = () => {
   const capabilities = useRuntimeCapabilities();
+  const isCryptoReady = isCryptoRuntimeReady(capabilities);
   const announce = useAnnounce();
 
   // 1. Keypair Generator State
@@ -46,6 +47,7 @@ export const KeyEscrowView: React.FC = () => {
   const [enablePin, setEnablePin] = useState(false);
   const [pinCode, setPinCode] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
   const [generatedKeypair, setGeneratedKeypair] = useState<PqcKeypair | null>(null);
   const [activePinForGenerated, setActivePinForGenerated] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -93,13 +95,17 @@ export const KeyEscrowView: React.FC = () => {
 
   // Generate Standalone Keypair (ML-KEM or ML-DSA)
   const handleGenerateKeypair = async () => {
+    if (!isCryptoReady) return;
     setIsGenerating(true);
+    setGenerateError(null);
     try {
       const kp = keyAlgo === "ml-dsa" ? await generateMlDsaKeypair() : await generatePqcKeypair();
       setGeneratedKeypair(kp);
       setActivePinForGenerated(enablePin && pinCode.trim() ? pinCode.trim() : null);
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       console.error("Keypair generation failed:", err);
+      setGenerateError(`Failed to generate keypair: ${message}`);
     } finally {
       setIsGenerating(false);
     }
@@ -424,6 +430,7 @@ export const KeyEscrowView: React.FC = () => {
               onClick={() => {
                 setKeyAlgo("ml-kem");
                 setGeneratedKeypair(null);
+                setGenerateError(null);
               }}
               className={cn(
                 "py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-purple-500 focus-visible:outline-none",
@@ -440,6 +447,7 @@ export const KeyEscrowView: React.FC = () => {
               onClick={() => {
                 setKeyAlgo("ml-dsa");
                 setGeneratedKeypair(null);
+                setGenerateError(null);
               }}
               className={cn(
                 "py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none",
@@ -512,19 +520,48 @@ export const KeyEscrowView: React.FC = () => {
             {/* Generate Action Button */}
             <button
               type="button"
-              disabled={isGenerating || !label.trim()}
+              disabled={isGenerating || !label.trim() || !isCryptoReady}
               onClick={handleGenerateKeypair}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-600 hover:to-indigo-600 py-3 text-xs font-bold text-white shadow-[0_0_20px_rgba(147,51,234,0.25)] transition-all disabled:opacity-40 cursor-pointer focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-700 to-indigo-700 hover:from-purple-600 hover:to-indigo-600 py-3 text-xs font-bold text-white shadow-[0_0_20px_rgba(147,51,234,0.25)] transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:ring-2 focus-visible:ring-purple-500 focus-visible:outline-none"
             >
-              <RefreshCw className={cn("h-3.5 w-3.5", isGenerating && "animate-spin")} />
+              <RefreshCw
+                className={cn(
+                  "h-3.5 w-3.5",
+                  (isGenerating || (!isCryptoReady && capabilities.wasmStatus === "loading")) &&
+                    "animate-spin",
+                )}
+              />
               <span>
                 {isGenerating
                   ? "Generating Keypair..."
-                  : keyAlgo === "ml-dsa"
-                    ? "Generate New ML-DSA-65 Signing Keypair"
-                    : "Generate New ML-KEM-768 Keypair"}
+                  : !isCryptoReady && capabilities.wasmStatus === "loading"
+                    ? "Initializing WebAssembly Core..."
+                    : !isCryptoReady && capabilities.wasmStatus === "error"
+                      ? "WebAssembly Core Unavailable — Retry Above"
+                      : keyAlgo === "ml-dsa"
+                        ? "Generate New ML-DSA-65 Signing Keypair"
+                        : "Generate New ML-KEM-768 Keypair"}
               </span>
             </button>
+
+            {generateError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                  <span className="font-mono break-words">{generateError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGenerateError(null)}
+                  className="text-rose-400 hover:text-rose-200 underline font-semibold shrink-0 cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Keypair Results Card */}

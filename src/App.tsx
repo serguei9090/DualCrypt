@@ -17,6 +17,7 @@ import {
   type CollisionAction,
   CollisionResolutionModal,
 } from "./components/dialogs/CollisionResolutionModal";
+import { RuntimeCapabilitiesModal } from "./components/dialogs/RuntimeCapabilitiesModal";
 import { FileDropzone } from "./components/dropzone/FileDropzone";
 import { FileMetadataCard } from "./components/dropzone/FileMetadataCard";
 import { KeyEscrowView } from "./components/escrow/KeyEscrowView";
@@ -35,7 +36,7 @@ import { StatusMessage } from "./components/ui/StatusMessage";
 import { TabPanel, Tabs } from "./components/ui/Tabs";
 import { useCryptoJob } from "./hooks/useCryptoJob";
 import { useQuorumState } from "./hooks/useQuorumState";
-import { useRuntimeCapabilities } from "./lib/capabilities";
+import { isCryptoRuntimeReady, useRuntimeCapabilities } from "./lib/capabilities";
 import { logAuditEvent } from "./lib/historyStore";
 import {
   type BulkKeyfileRoutingSummary,
@@ -98,6 +99,7 @@ export const App: React.FC = () => {
   const [authorLabel, setAuthorLabel] = useState("Chief Security Officer (CSO)");
   const [authorSigningKeyBase64, setAuthorSigningKeyBase64] = useState("");
   const [isGeneratingAuthorKey, setIsGeneratingAuthorKey] = useState(false);
+  const [authorKeyError, setAuthorKeyError] = useState<string | null>(null);
 
   // Container Governance & Manifest State
   const [enableManifest, setEnableManifest] = useState(false);
@@ -137,6 +139,9 @@ export const App: React.FC = () => {
 
   // Runtime Capabilities
   const capabilities = useRuntimeCapabilities();
+  const isCryptoReady = isCryptoRuntimeReady(capabilities);
+  const [isRetryingWasm, setIsRetryingWasm] = useState(false);
+  const [capabilityModalOpen, setCapabilityModalOpen] = useState(false);
 
   // Eagerly initialize Rust WASM Web Worker in browser mode
   useEffect(() => {
@@ -148,6 +153,19 @@ export const App: React.FC = () => {
       });
     }
   }, [capabilities.isDesktop]);
+
+  const handleRetryWasm = async () => {
+    if (isRetryingWasm || capabilities.isDesktop) return;
+    setIsRetryingWasm(true);
+    try {
+      const { initWebCryptoRuntime } = await import("./lib/webCrypto");
+      await initWebCryptoRuntime();
+    } catch {
+      // Error state is recorded in runtime capabilities registry
+    } finally {
+      setIsRetryingWasm(false);
+    }
+  };
 
   // Independent Quorum States per workflow tab
   const encryptQuorum = useQuorumState(2, 2);
@@ -173,12 +191,16 @@ export const App: React.FC = () => {
   }, [job.isRunning]);
 
   const handleGenerateAuthorKey = async () => {
+    if (!isCryptoReady) return;
     setIsGeneratingAuthorKey(true);
+    setAuthorKeyError(null);
     try {
       const kp = await generateMlDsaKeypair();
       setAuthorSigningKeyBase64(kp.private_key_base64);
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
       console.error("Failed to generate author signing key:", err);
+      setAuthorKeyError(`Failed to generate author signing key: ${message}`);
     } finally {
       setIsGeneratingAuthorKey(false);
     }
@@ -255,7 +277,7 @@ export const App: React.FC = () => {
 
   // Execute Encryption
   const handleStartEncryption = async () => {
-    if (!encryptFilePath || !encryptFileName) return;
+    if (!isCryptoReady || !encryptFilePath || !encryptFileName) return;
 
     let outputPath = `${encryptFilePath}.denc`;
     if (isTauriEnvironment()) {
@@ -496,7 +518,7 @@ export const App: React.FC = () => {
 
   // Execute Decryption Entrypoint (with collision detection)
   const handleStartDecryption = async () => {
-    if (!decryptFilePath || !decryptFileName) return;
+    if (!isCryptoReady || !decryptFilePath || !decryptFileName) return;
 
     if (containerMetadata?.signature_block && containerMetadata.is_signature_valid === false) {
       setErrorTab("decrypt");
@@ -613,6 +635,7 @@ export const App: React.FC = () => {
     setEncryptZipSavedPath(null);
     setEnrollmentQrShare(null);
     setAuthorSigningKeyBase64("");
+    setAuthorKeyError(null);
     encryptQuorum.resetVerification();
     if (errorTab === "encrypt") {
       job.setError(null);
@@ -775,17 +798,53 @@ export const App: React.FC = () => {
         <main className="flex-1 max-w-6xl w-full mx-auto p-6 space-y-6">
           {/* Browser WebAssembly Runtime Notice Strip */}
           {!capabilities.isDesktop &&
-            (capabilities.wasmStatus === "error" ? (
-              <AlertBanner className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5 text-xs text-rose-200">
-                  <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+            (capabilities.wasmStatus === "error" || isRetryingWasm ? (
+              <AlertBanner className="w-full rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-2.5 text-xs text-rose-200">
+                  <AlertTriangle
+                    className="h-4 w-4 text-rose-400 shrink-0 mt-0.5 sm:mt-0"
+                    aria-hidden="true"
+                  />
                   <span>
-                    <span className="font-semibold text-rose-300">
-                      WebAssembly Crypto Core Failed to Initialize:
-                    </span>{" "}
-                    {capabilities.wasmError ||
-                      "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
+                    {isRetryingWasm ? (
+                      <>
+                        <span className="font-semibold text-rose-300">
+                          Retrying WebAssembly Crypto Core Initialization:
+                        </span>{" "}
+                        Attempting to reconnect to the local Rust WebAssembly worker...
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-semibold text-rose-300">
+                          WebAssembly Crypto Core Failed to Initialize:
+                        </span>{" "}
+                        {capabilities.wasmError ||
+                          "Cryptographic operations are disabled because no weaker JS fallback is permitted."}
+                      </>
+                    )}
                   </span>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCapabilityModalOpen(true)}
+                    className="text-xs font-medium text-rose-300 hover:text-rose-100 px-2.5 py-1.5 rounded-lg hover:bg-rose-900/40 whitespace-nowrap transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
+                  >
+                    Learn more
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRetryWasm}
+                    disabled={isRetryingWasm}
+                    aria-busy={isRetryingWasm}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-600/80 hover:bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:outline-none"
+                  >
+                    <RefreshCw
+                      className={cn("h-3.5 w-3.5", isRetryingWasm && "animate-spin")}
+                      aria-hidden="true"
+                    />
+                    <span>{isRetryingWasm ? "Retrying..." : "Retry Initialization"}</span>
+                  </button>
                 </div>
               </AlertBanner>
             ) : (
@@ -797,14 +856,20 @@ export const App: React.FC = () => {
                 </p>
                 <button
                   type="button"
-                  disabled={job.isRunning}
-                  onClick={() => handleTabChange("settings")}
-                  className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={() => setCapabilityModalOpen(true)}
+                  className="text-[11px] font-medium text-cyan-400 hover:text-cyan-300 whitespace-nowrap transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none rounded"
                 >
                   Learn more
                 </button>
               </div>
             ))}
+
+          {!capabilities.isDesktop && (
+            <RuntimeCapabilitiesModal
+              open={capabilityModalOpen}
+              onOpenChange={setCapabilityModalOpen}
+            />
+          )}
 
           {/* Error Alert */}
           {showErrorBanner && (
@@ -1073,23 +1138,49 @@ export const App: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={handleGenerateAuthorKey}
-                                  disabled={isGeneratingAuthorKey}
-                                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
+                                  disabled={isGeneratingAuthorKey || !isCryptoReady}
+                                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/40 hover:bg-indigo-900/60 py-2 text-xs font-semibold text-indigo-300 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:ring-1 focus-visible:ring-indigo-500 focus-visible:outline-none"
                                 >
                                   <RefreshCw
                                     className={cn(
                                       "h-3.5 w-3.5",
-                                      isGeneratingAuthorKey && "animate-spin",
+                                      (isGeneratingAuthorKey ||
+                                        (!isCryptoReady &&
+                                          capabilities.wasmStatus === "loading")) &&
+                                        "animate-spin",
                                     )}
                                   />
                                   <span>
                                     {isGeneratingAuthorKey
                                       ? "Generating Key..."
-                                      : "⚡ Generate 1-Click Signing Key"}
+                                      : !isCryptoReady && capabilities.wasmStatus === "loading"
+                                        ? "Initializing WebAssembly Core..."
+                                        : !isCryptoReady && capabilities.wasmStatus === "error"
+                                          ? "WASM Core Unavailable"
+                                          : "⚡ Generate 1-Click Signing Key"}
                                   </span>
                                 </button>
                               </div>
                             </div>
+
+                            {authorKeyError && (
+                              <div
+                                role="alert"
+                                className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-200 flex items-center justify-between gap-2"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                                  <span className="font-mono break-words">{authorKeyError}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setAuthorKeyError(null)}
+                                  className="text-rose-400 hover:text-rose-200 underline font-semibold shrink-0 cursor-pointer"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            )}
 
                             <div className="space-y-1">
                               <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
@@ -1123,11 +1214,22 @@ export const App: React.FC = () => {
                       <div className="pt-2">
                         <button
                           type="button"
+                          disabled={!isCryptoReady}
                           onClick={handleStartEncryption}
-                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
+                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(6,182,212,0.25)] transition-all disabled:opacity-60 disabled:cursor-not-allowed disabled:from-slate-800 disabled:to-slate-800 disabled:text-slate-400 disabled:shadow-none disabled:border disabled:border-slate-700/80 cursor-pointer focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:outline-none"
                         >
-                          <Lock className="h-4 w-4" />
-                          <span>Start Zero-Trust Dual-Control Encryption</span>
+                          {!isCryptoReady && capabilities.wasmStatus === "loading" ? (
+                            <RefreshCw className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Lock className="h-4 w-4" />
+                          )}
+                          <span>
+                            {!isCryptoReady && capabilities.wasmStatus === "loading"
+                              ? "Initializing WebAssembly Core..."
+                              : !isCryptoReady && capabilities.wasmStatus === "error"
+                                ? "WebAssembly Core Unavailable — Retry Above to Encrypt"
+                                : "Start Zero-Trust Dual-Control Encryption"}
+                          </span>
                         </button>
                       </div>
                     </>
@@ -1237,18 +1339,32 @@ export const App: React.FC = () => {
                       <div className="pt-2">
                         <button
                           type="button"
-                          disabled={!decryptQuorum.isQuorumMet || isDecryptSignatureInvalid}
+                          disabled={
+                            !decryptQuorum.isQuorumMet ||
+                            !isCryptoReady ||
+                            isDecryptSignatureInvalid
+                          }
                           onClick={handleStartDecryption}
-                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
+                          className="w-full inline-flex items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 py-4 text-sm font-bold text-white shadow-[0_0_30px_rgba(16,185,129,0.25)] transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none"
                         >
-                          {isDecryptSignatureInvalid ? (
+                          {!isCryptoReady && capabilities.wasmStatus === "loading" ? (
                             <>
-                              <AlertTriangle className="h-4 w-4" />
+                              <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                              <span>Initializing WebAssembly Core...</span>
+                            </>
+                          ) : !isCryptoReady && capabilities.wasmStatus === "error" ? (
+                            <>
+                              <Unlock className="h-4 w-4" aria-hidden="true" />
+                              <span>WebAssembly Core Unavailable — Retry Above to Decrypt</span>
+                            </>
+                          ) : isDecryptSignatureInvalid ? (
+                            <>
+                              <AlertTriangle className="h-4 w-4" aria-hidden="true" />
                               <span>Decryption Blocked — Invalid Author Signature</span>
                             </>
                           ) : (
                             <>
-                              <Unlock className="h-4 w-4" />
+                              <Unlock className="h-4 w-4" aria-hidden="true" />
                               <span>Reconstruct Key & Decrypt File</span>
                             </>
                           )}

@@ -78,3 +78,7 @@ export function useRuntimeCapabilities(): RuntimeCapabilities {
     getRuntimeCapabilities,
   );
 }
+
+export function isCryptoRuntimeReady(capabilities: RuntimeCapabilities): boolean {
+  return capabilities.isDesktop || capabilities.wasmStatus === "ready";
+}
