@@ -8,8 +8,85 @@ import {
   MAX_QUORUM_VALUE,
   MIN_QUORUM_VALUE,
 } from "../lib/cryptoDefaultsStore";
+import { type StagedPinKeyFile, validateShareIdMatchesSlot } from "../lib/keyfileRouting";
 
 export { MAX_QUORUM_VALUE, MIN_QUORUM_VALUE };
+
+export interface CredentialSubmitPayload {
+  custodianId: number;
+  passphrase?: string;
+  keyFileContent?: string;
+  pqcPrivateKeyBase64?: string;
+  publicKeyBase64?: string;
+  authType: AuthMethod;
+  label?: string;
+  parsedCustodianId?: number;
+  preserveAuthType?: boolean;
+}
+
+export function applyCredentialSubmission(
+  custodians: CustodianState[],
+  data: CredentialSubmitPayload,
+  preserveAuthType = false,
+): { accepted: boolean; custodians: CustodianState[] } {
+  if (!validateShareIdMatchesSlot(data.custodianId, data.keyFileContent, data.parsedCustodianId)) {
+    return { accepted: false, custodians };
+  }
+
+  const keepSlotAuthType = preserveAuthType || Boolean(data.preserveAuthType);
+  return {
+    accepted: true,
+    custodians: custodians.map((c) =>
+      c.custodianId === data.custodianId
+        ? {
+            ...c,
+            isVerified: true,
+            isVerifying: false,
+            verificationError: null,
+            passphrase: data.passphrase,
+            shareDataJson: data.keyFileContent,
+            publicKeyBase64: data.publicKeyBase64,
+            pqcPrivateKeyBase64: data.pqcPrivateKeyBase64,
+            label: data.label || c.label,
+            authType: keepSlotAuthType ? c.authType : data.authType,
+            stagedPinKeyFile: undefined,
+          }
+        : c,
+    ),
+  };
+}
+
+export function stagePinKeyFileOnCustodians(
+  custodians: CustodianState[],
+  custodianId: number,
+  staged: StagedPinKeyFile,
+): CustodianState[] {
+  if (staged.custodianId !== custodianId) {
+    return custodians;
+  }
+  return custodians.map((c) =>
+    c.custodianId === custodianId && !c.isVerified
+      ? {
+          ...c,
+          stagedPinKeyFile: staged,
+        }
+      : c,
+  );
+}
+
+export function clearStagedPinKeyFileOnCustodians(
+  custodians: CustodianState[],
+  custodianId: number,
+): CustodianState[] {
+  return custodians.map((c) =>
+    c.custodianId === custodianId
+      ? {
+          ...c,
+          stagedPinKeyFile: undefined,
+        }
+      : c,
+  );
+}
 
 function createDefaultCustodians(count: number, existing?: CustodianState[]): CustodianState[] {
   return Array.from({ length: count }, (_, i) => {
@@ -90,6 +167,7 @@ export function useQuorumState(
     isValidDefaultCipher(initialCipher) ? initialCipher : FALLBACK_CRYPTO_DEFAULTS.defaultCipher,
   );
   const [resetKey, setResetKey] = useState(0);
+  const [isHeaderLocked, setIsHeaderLocked] = useState(false);
 
   const [custodians, setCustodians] = useState<CustodianState[]>(
     () => resolveInitialQuorumState(initialK, initialN, initialCipher).custodians,
@@ -122,6 +200,7 @@ export function useQuorumState(
             passphrase: undefined,
             shareDataJson: undefined,
             pqcPrivateKeyBase64: undefined,
+            stagedPinKeyFile: undefined,
           })),
         );
       } else {
@@ -184,6 +263,7 @@ export function useQuorumState(
               passphrase: undefined,
               shareDataJson: undefined,
               pqcPrivateKeyBase64: undefined,
+              stagedPinKeyFile: undefined,
             }
           : c,
       ),
@@ -219,33 +299,26 @@ export function useQuorumState(
     );
   };
 
-  const handleCredentialSubmit = (data: {
-    custodianId: number;
-    passphrase?: string;
-    keyFileContent?: string;
-    pqcPrivateKeyBase64?: string;
-    publicKeyBase64?: string;
-    authType: AuthMethod;
-    label?: string;
-  }) => {
-    setCustodians((prev) =>
-      prev.map((c) =>
-        c.custodianId === data.custodianId
-          ? {
-              ...c,
-              isVerified: true,
-              isVerifying: false,
-              verificationError: null,
-              passphrase: data.passphrase,
-              shareDataJson: data.keyFileContent,
-              publicKeyBase64: data.publicKeyBase64,
-              pqcPrivateKeyBase64: data.pqcPrivateKeyBase64,
-              label: data.label || c.label,
-              authType: data.authType,
-            }
-          : c,
-      ),
-    );
+  const handleCredentialSubmit = (data: CredentialSubmitPayload): boolean => {
+    if (
+      !validateShareIdMatchesSlot(data.custodianId, data.keyFileContent, data.parsedCustodianId)
+    ) {
+      return false;
+    }
+
+    setCustodians((prev) => applyCredentialSubmission(prev, data, isHeaderLocked).custodians);
+    return true;
+  };
+
+  const handleStagePinKeyFile = (custodianId: number, staged: StagedPinKeyFile) => {
+    if (staged.custodianId !== custodianId) {
+      return;
+    }
+    setCustodians((prev) => stagePinKeyFileOnCustodians(prev, custodianId, staged));
+  };
+
+  const handleClearStagedPinKeyFile = (custodianId: number) => {
+    setCustodians((prev) => clearStagedPinKeyFileOnCustodians(prev, custodianId));
   };
 
   const verifiedCount = useMemo(() => {
@@ -297,6 +370,7 @@ export function useQuorumState(
         shareDataJson: undefined,
         pqcPrivateKeyBase64: undefined,
         publicKeyBase64: undefined,
+        stagedPinKeyFile: undefined,
       })),
     );
   };
@@ -313,6 +387,7 @@ export function useQuorumState(
     }>,
   ) => {
     setResetKey((prev) => prev + 1);
+    setIsHeaderLocked(true);
     setThresholdK(k);
     setTotalN(n);
     setCipher(cipherSuite);
@@ -325,6 +400,7 @@ export function useQuorumState(
         isVerifying: false,
         verificationError: null,
         timelockNotBeforeUtc: it.timelock_not_before_utc,
+        stagedPinKeyFile: undefined,
       })),
     );
   };
@@ -349,6 +425,8 @@ export function useQuorumState(
     setCustodianVerifying,
     setCustodianError,
     handleCredentialSubmit,
+    handleStagePinKeyFile,
+    handleClearStagedPinKeyFile,
     resetVerification,
     setFromHeaderCustodians,
   };

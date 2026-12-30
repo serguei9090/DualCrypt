@@ -682,6 +682,13 @@ export const App: React.FC = () => {
             }
 
             if (route.status === "pin_pending") {
+              decryptQuorum.handleStagePinKeyFile(route.custodian.custodianId, {
+                fileName: entry.fileName,
+                filePath: entry.filePath,
+                rawContent: entry.rawContent,
+                isPqc: route.isPqc,
+                custodianId: route.custodian.custodianId,
+              });
               summary.pinPending.push({
                 fileName: entry.fileName,
                 custodianId: route.custodian.custodianId,
@@ -691,19 +698,28 @@ export const App: React.FC = () => {
               continue;
             }
 
-            decryptQuorum.handleCredentialSubmit({
+            const submitted = decryptQuorum.handleCredentialSubmit({
               custodianId: route.custodian.custodianId,
               keyFileContent: route.keyFileContent,
               pqcPrivateKeyBase64: route.pqcPrivateKeyBase64,
               authType: route.authType,
+              parsedCustodianId: parsed.custodian_id,
+              preserveAuthType: true,
             });
-            verifiedInBatch.add(route.custodian.custodianId);
-            summary.verified.push({
-              fileName: entry.fileName,
-              custodianId: route.custodian.custodianId,
-              custodianLabel: route.custodian.label,
-              isPqc: route.authType === "pqc",
-            });
+            if (submitted) {
+              verifiedInBatch.add(route.custodian.custodianId);
+              summary.verified.push({
+                fileName: entry.fileName,
+                custodianId: route.custodian.custodianId,
+                custodianLabel: route.custodian.label,
+                isPqc: route.authType === "pqc",
+              });
+            } else {
+              summary.rejected.push({
+                fileName: entry.fileName,
+                reason: `Share identity validation failed for ${route.custodian.label} (P${route.custodian.custodianId}).`,
+              });
+            }
           } catch (err) {
             summary.rejected.push({
               fileName: entry.fileName,
@@ -1299,6 +1315,7 @@ export const App: React.FC = () => {
                           mode="decrypt_unlock"
                           resetKey={decryptQuorum.resetKey}
                           onCredentialSubmit={decryptQuorum.handleCredentialSubmit}
+                          onClearStagedPinKeyFile={decryptQuorum.handleClearStagedPinKeyFile}
                           onAirGapClick={(id) => {
                             const c = containerMetadata?.custodians.find(
                               (x) => x.custodian_id === id,
@@ -1322,7 +1339,8 @@ export const App: React.FC = () => {
                               passphrase: resp.passphrase,
                               keyFileContent: resp.shareDataJson,
                               pqcPrivateKeyBase64: resp.pqcPrivateKeyBase64,
-                              authType: "passphrase",
+                              authType: airGapModalCustodian.auth_type,
+                              preserveAuthType: true,
                             });
                           }}
                         />
