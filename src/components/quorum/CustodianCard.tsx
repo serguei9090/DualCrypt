@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type StagedPinKeyFile, validateKeyfileForCustodian } from "../../lib/keyfileRouting";
 import {
   evaluatePassphraseStrength,
   generateStrongPassphrase,
@@ -52,6 +53,8 @@ interface CustodianCardProps {
   initialPassphrase?: string;
   initialPublicKeyBase64?: string;
   timelockNotBeforeUtc?: number;
+  stagedPinKeyFile?: StagedPinKeyFile;
+  onClearStagedPinKeyFile?: () => void;
   onCredentialSubmit: (data: {
     custodianId: number;
     passphrase?: string;
@@ -60,6 +63,8 @@ interface CustodianCardProps {
     publicKeyBase64?: string;
     authType: AuthMethod;
     label?: string;
+    parsedCustodianId?: number;
+    preserveAuthType?: boolean;
   }) => void;
   onUpdateSetup?: (data: {
     label: string;
@@ -83,6 +88,8 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   initialPassphrase,
   initialPublicKeyBase64,
   timelockNotBeforeUtc,
+  stagedPinKeyFile,
+  onClearStagedPinKeyFile,
   onCredentialSubmit,
   onUpdateSetup,
   onEdit,
@@ -93,6 +100,12 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   const [selectedMethod, setSelectedMethod] = useState<AuthMethod>(
     authType === ("postquantum" as unknown) ? "pqc" : authType,
   );
+  const activeMethod: AuthMethod =
+    mode === "decrypt_unlock"
+      ? authType === ("postquantum" as unknown)
+        ? "pqc"
+        : authType
+      : selectedMethod;
   const [currentLabel, setCurrentLabel] = useState(label);
   const [passphrase, setPassphrase] = useState(initialPassphrase ?? "");
   const [confirmPassphrase, setConfirmPassphrase] = useState("");
@@ -102,13 +115,17 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
   const [capsLockActive, setCapsLockActive] = useState(false);
   const [isPassphraseFocused, setIsPassphraseFocused] = useState(false);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [keyFileName, setKeyFileName] = useState<string | null>(null);
-  const [keyFilePath, setKeyFilePath] = useState<string | null>(null);
-  const [rawKeyFileContent, setRawKeyFileContent] = useState<string | null>(null);
+  const initialStagedPin = !isVerified ? stagedPinKeyFile : undefined;
+  const prevStagedPinRef = useRef<StagedPinKeyFile | undefined>(initialStagedPin);
+  const [keyFileName, setKeyFileName] = useState<string | null>(initialStagedPin?.fileName ?? null);
+  const [keyFilePath, setKeyFilePath] = useState<string | null>(initialStagedPin?.filePath ?? null);
+  const [rawKeyFileContent, setRawKeyFileContent] = useState<string | null>(
+    initialStagedPin?.rawContent ?? null,
+  );
   const [otpCode, setOtpCode] = useState("");
 
   // PIN protection on key file import
-  const [isPinProtectedKey, setIsPinProtectedKey] = useState(false);
+  const [isPinProtectedKey, setIsPinProtectedKey] = useState(Boolean(initialStagedPin));
   const [keyFilePin, setKeyFilePin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
 
@@ -219,6 +236,84 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     }
   }, [selectedMethod, scanForTokens]);
 
+  const handleCancelPinPrompt = () => {
+    setIsPinProtectedKey(false);
+    setKeyFilePin("");
+    setKeyFileName(null);
+    setKeyFilePath(null);
+    setRawKeyFileContent(null);
+    setPinError(null);
+    setPqcError(null);
+    onClearStagedPinKeyFile?.();
+  };
+
+  const ingestCardKeyfile = async (
+    filePath: string,
+    fileName: string,
+    expectedKind: "keyfile" | "pqc",
+    rawContent?: string,
+  ) => {
+    const setErr = expectedKind === "pqc" ? setPqcError : setPinError;
+    setErr(null);
+
+    try {
+      const res = await parseKeyFile(filePath, undefined, rawContent);
+      const validation = validateKeyfileForCustodian(
+        res,
+        {
+          custodianId,
+          label,
+          authType: expectedKind === "pqc" ? "pqc" : "keyfile",
+          isVerified,
+          timelockNotBeforeUtc,
+        },
+        fileName,
+      );
+
+      if (validation.status === "rejected") {
+        setIsPinProtectedKey(false);
+        setKeyFileName(null);
+        setKeyFilePath(null);
+        setRawKeyFileContent(null);
+        setKeyFilePin("");
+        onClearStagedPinKeyFile?.();
+        setErr(validation.reason);
+        return;
+      }
+
+      setKeyFileName(fileName);
+      setKeyFilePath(filePath);
+      setRawKeyFileContent(rawContent ?? null);
+
+      if (validation.status === "pin_required") {
+        setIsPinProtectedKey(true);
+        setKeyFilePin("");
+        return;
+      }
+
+      setIsPinProtectedKey(false);
+      onCredentialSubmit({
+        custodianId,
+        keyFileContent: validation.keyFileContent,
+        pqcPrivateKeyBase64: validation.pqcPrivateKeyBase64,
+        authType: validation.authType,
+        parsedCustodianId: res.custodian_id,
+        preserveAuthType: mode === "decrypt_unlock",
+      });
+    } catch (err) {
+      console.error(
+        expectedKind === "pqc" ? "Failed to parse PQC key file:" : "Failed to parse key file:",
+        err,
+      );
+      setIsPinProtectedKey(false);
+      setErr(
+        expectedKind === "pqc"
+          ? `Failed to parse PQC key file: ${String(err)}`
+          : `Failed to parse key file: ${String(err)}`,
+      );
+    }
+  };
+
   const handlePickKeyFile = async () => {
     setPinError(null);
     if (isTauriEnvironment()) {
@@ -228,56 +323,18 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
       });
       if (selected && typeof selected === "string") {
         const fname = selected.split(/[\\/]/).pop() || selected;
-        setKeyFileName(fname);
-        setKeyFilePath(selected);
-
-        try {
-          const res = await parseKeyFile(selected);
-          if (res.is_pin_protected && !res.share) {
-            setIsPinProtectedKey(true);
-          } else if (res.share) {
-            setIsPinProtectedKey(false);
-            onCredentialSubmit({
-              custodianId,
-              keyFileContent: JSON.stringify(res.share),
-              authType: "keyfile",
-            });
-          }
-        } catch (err) {
-          console.error("Failed to parse key file:", err);
-          setPinError(`Failed to parse key file: ${String(err)}`);
-        }
+        await ingestCardKeyfile(selected, fname, "keyfile");
       }
     } else {
       const input = document.createElement("input");
       input.type = "file";
-      input.accept = ".dkey,.json,.key,.pqc";
+      input.accept = ".dkey,.json,.key";
       input.onchange = async (e) => {
         const file = (e.target as HTMLInputElement).files?.[0];
         if (file) {
-          setKeyFileName(file.name);
-          setKeyFilePath(file.name);
           try {
             const text = await file.text();
-            setRawKeyFileContent(text);
-            const res = await parseKeyFile(file.name, undefined, text);
-            if (res.is_pin_protected && !res.share && !res.pqc_private_key_base64) {
-              setIsPinProtectedKey(true);
-            } else if (res.share) {
-              setIsPinProtectedKey(false);
-              onCredentialSubmit({
-                custodianId,
-                keyFileContent: JSON.stringify(res.share),
-                authType: "keyfile",
-              });
-            } else if (res.pqc_private_key_base64) {
-              setIsPinProtectedKey(false);
-              onCredentialSubmit({
-                custodianId,
-                pqcPrivateKeyBase64: res.pqc_private_key_base64,
-                authType: "pqc",
-              });
-            }
+            await ingestCardKeyfile(file.name, file.name, "keyfile", text);
           } catch (err) {
             setPinError(`Failed to parse key file: ${String(err)}`);
           }
@@ -292,12 +349,30 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     setPinError(null);
     try {
       const res = await parseKeyFile(keyFilePath, keyFilePin, rawKeyFileContent || undefined);
-      if (res.share) {
+      const validation = validateKeyfileForCustodian(
+        res,
+        {
+          custodianId,
+          label,
+          authType: "keyfile",
+          isVerified,
+          timelockNotBeforeUtc,
+        },
+        keyFileName || keyFilePath,
+      );
+      if (validation.status === "rejected") {
+        setPinError(validation.reason);
+        return;
+      }
+      if (validation.status === "verified" && validation.keyFileContent) {
         setIsPinProtectedKey(false);
+        setKeyFilePin("");
         onCredentialSubmit({
           custodianId,
-          keyFileContent: JSON.stringify(res.share),
+          keyFileContent: validation.keyFileContent,
           authType: "keyfile",
+          parsedCustodianId: res.custodian_id,
+          preserveAuthType: mode === "decrypt_unlock",
         });
       } else {
         setPinError("Incorrect PIN for this key share.");
@@ -411,25 +486,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
       });
       if (selected && typeof selected === "string") {
         const fname = selected.split(/[\\/]/).pop() || selected;
-        setKeyFileName(fname);
-        setKeyFilePath(selected);
-
-        try {
-          const res = await parseKeyFile(selected);
-          if (res.is_pin_protected && !res.pqc_private_key_base64 && !res.share) {
-            setIsPinProtectedKey(true);
-          } else if (res.pqc_private_key_base64) {
-            setIsPinProtectedKey(false);
-            onCredentialSubmit({
-              custodianId,
-              pqcPrivateKeyBase64: res.pqc_private_key_base64,
-              authType: "pqc",
-            });
-          }
-        } catch (err) {
-          console.error("Failed to parse PQC key file:", err);
-          setPqcError(`Failed to parse PQC key file: ${String(err)}`);
-        }
+        await ingestCardKeyfile(selected, fname, "pqc");
       }
     } else {
       const input = document.createElement("input");
@@ -438,22 +495,9 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
       input.onchange = async (e) => {
         const file = (e.target as HTMLInputElement).files?.[0];
         if (file) {
-          setKeyFileName(file.name);
-          setKeyFilePath(file.name);
           try {
             const text = await file.text();
-            setRawKeyFileContent(text);
-            const res = await parseKeyFile(file.name, undefined, text);
-            if (res.is_pin_protected && !res.pqc_private_key_base64 && !res.share) {
-              setIsPinProtectedKey(true);
-            } else if (res.pqc_private_key_base64) {
-              setIsPinProtectedKey(false);
-              onCredentialSubmit({
-                custodianId,
-                pqcPrivateKeyBase64: res.pqc_private_key_base64,
-                authType: "pqc",
-              });
-            }
+            await ingestCardKeyfile(file.name, file.name, "pqc", text);
           } catch (err) {
             setPqcError(`Failed to parse PQC key file: ${String(err)}`);
           }
@@ -468,12 +512,30 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
     setPqcError(null);
     try {
       const res = await parseKeyFile(keyFilePath, keyFilePin, rawKeyFileContent || undefined);
-      if (res.pqc_private_key_base64) {
+      const validation = validateKeyfileForCustodian(
+        res,
+        {
+          custodianId,
+          label,
+          authType: "pqc",
+          isVerified,
+          timelockNotBeforeUtc,
+        },
+        keyFileName || keyFilePath,
+      );
+      if (validation.status === "rejected") {
+        setPqcError(validation.reason);
+        return;
+      }
+      if (validation.status === "verified" && validation.pqcPrivateKeyBase64) {
         setIsPinProtectedKey(false);
+        setKeyFilePin("");
         onCredentialSubmit({
           custodianId,
-          pqcPrivateKeyBase64: res.pqc_private_key_base64,
+          pqcPrivateKeyBase64: validation.pqcPrivateKeyBase64,
           authType: "pqc",
+          parsedCustodianId: res.custodian_id,
+          preserveAuthType: mode === "decrypt_unlock",
         });
       } else {
         setPqcError("Incorrect PIN for this Post-Quantum key.");
@@ -524,8 +586,36 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
       clearPassphraseAuxState();
       setPassphrase("");
       setShowPassword(false);
+      setKeyFileName(null);
+      setKeyFilePath(null);
+      setRawKeyFileContent(null);
+      setIsPinProtectedKey(false);
+      setKeyFilePin("");
+      setPinError(null);
+      setPqcError(null);
     }
   }, [resetKey, clearPassphraseAuxState]);
+
+  useEffect(() => {
+    if (stagedPinKeyFile && !isVerified) {
+      setKeyFileName(stagedPinKeyFile.fileName);
+      setKeyFilePath(stagedPinKeyFile.filePath);
+      setRawKeyFileContent(stagedPinKeyFile.rawContent ?? null);
+      setIsPinProtectedKey(true);
+      setKeyFilePin("");
+      setPinError(null);
+      setPqcError(null);
+    } else if (prevStagedPinRef.current && !stagedPinKeyFile) {
+      setKeyFileName(null);
+      setKeyFilePath(null);
+      setRawKeyFileContent(null);
+      setIsPinProtectedKey(false);
+      setKeyFilePin("");
+      setPinError(null);
+      setPqcError(null);
+    }
+    prevStagedPinRef.current = stagedPinKeyFile;
+  }, [stagedPinKeyFile, isVerified]);
 
   const passphraseStrength = useMemo(() => evaluatePassphraseStrength(passphrase), [passphrase]);
 
@@ -757,8 +847,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
               )}
 
               {/* 1. Passphrase Input */}
-              {(selectedMethod === "passphrase" ||
-                (mode === "decrypt_unlock" && authType === "passphrase")) && (
+              {activeMethod === "passphrase" && (
                 <div className="space-y-2.5">
                   {mode === "encrypt_setup" ? (
                     <>
@@ -1020,8 +1109,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
               )}
 
               {/* 2. Key File Loader & PIN unlock */}
-              {(selectedMethod === "keyfile" ||
-                (mode === "decrypt_unlock" && authType === "keyfile")) && (
+              {activeMethod === "keyfile" && (
                 <div className="space-y-2">
                   {mode === "encrypt_setup" ? (
                     <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-4 text-center space-y-2">
@@ -1059,35 +1147,51 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           {keyFileName ? keyFileName : "Select .dkey Share File"}
                         </button>
                       ) : (
-                        <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3.5 space-y-2">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                            <Lock className="h-4 w-4" />
-                            <span>PIN-Protected Key File: {keyFileName}</span>
+                        <div
+                          data-testid={`custodian-pin-prompt-${custodianId}`}
+                          className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 min-w-0">
+                            <Lock className="h-4 w-4 shrink-0" />
+                            <span className="truncate" title={keyFileName ?? undefined}>
+                              PIN-Protected Key File: {keyFileName}
+                            </span>
                           </div>
-                          <div className="flex gap-2">
-                            <input
-                              type="password"
-                              autoComplete="new-password"
-                              data-lpignore="true"
-                              value={keyFilePin}
-                              onChange={(e) => setKeyFilePin(e.target.value)}
-                              onKeyDown={(e) => e.key === "Enter" && handleUnlockPinProtectedKey()}
-                              placeholder="Enter Key Share PIN..."
-                              className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none font-mono"
-                            />
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            data-lpignore="true"
+                            value={keyFilePin}
+                            onChange={(e) => setKeyFilePin(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && handleUnlockPinProtectedKey()}
+                            placeholder="Enter Key Share PIN..."
+                            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none font-mono"
+                          />
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
                               onClick={handleUnlockPinProtectedKey}
-                              className="rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-bold text-white transition-all cursor-pointer"
+                              className="flex-1 rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-bold text-white transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none"
                             >
                               Unlock
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelPinPrompt}
+                              className="rounded-xl border border-slate-700 bg-slate-900/80 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:outline-none"
+                            >
+                              Cancel
                             </button>
                           </div>
                         </div>
                       )}
 
                       {pinError && (
-                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                        <AlertBanner
+                          as="p"
+                          data-testid={`custodian-keyfile-error-${custodianId}`}
+                          className="text-[11px] text-rose-400 font-mono"
+                        >
                           {pinError}
                         </AlertBanner>
                       )}
@@ -1097,8 +1201,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
               )}
 
               {/* 3. YubiKey / Hardware Token Mode */}
-              {(selectedMethod === "yubikey" ||
-                (mode === "decrypt_unlock" && authType === "yubikey")) && (
+              {activeMethod === "yubikey" && (
                 <div className="space-y-2.5">
                   <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between">
@@ -1171,9 +1274,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
               )}
 
               {/* 4. Post-Quantum Cryptography (ML-KEM-768 / Kyber) Mode */}
-              {(selectedMethod === "pqc" ||
-                (mode === "decrypt_unlock" &&
-                  (authType === "pqc" || authType === ("postquantum" as unknown)))) && (
+              {activeMethod === "pqc" && (
                 <div className="space-y-3">
                   {mode === "encrypt_setup" ? (
                     <div className="space-y-3">
@@ -1343,37 +1444,51 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
                           </div>
                         </div>
                       ) : (
-                        <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3.5 space-y-2">
-                          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                            <Lock className="h-4 w-4" />
-                            <span>PIN-Protected Post-Quantum Key: {keyFileName}</span>
+                        <div
+                          data-testid={`custodian-pqc-pin-prompt-${custodianId}`}
+                          className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3.5 space-y-2.5"
+                        >
+                          <div className="flex items-center gap-2 text-xs font-semibold text-amber-300 min-w-0">
+                            <Lock className="h-4 w-4 shrink-0" />
+                            <span className="truncate" title={keyFileName ?? undefined}>
+                              PIN-Protected Post-Quantum Key: {keyFileName}
+                            </span>
                           </div>
-                          <div className="flex gap-2">
-                            <input
-                              type="password"
-                              autoComplete="new-password"
-                              data-lpignore="true"
-                              value={keyFilePin}
-                              onChange={(e) => setKeyFilePin(e.target.value)}
-                              onKeyDown={(e) =>
-                                e.key === "Enter" && handleUnlockPinProtectedPqcKey()
-                              }
-                              placeholder="Enter Key PIN..."
-                              className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none font-mono"
-                            />
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            data-lpignore="true"
+                            value={keyFilePin}
+                            onChange={(e) => setKeyFilePin(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && handleUnlockPinProtectedPqcKey()}
+                            placeholder="Enter Key PIN..."
+                            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus-visible:ring-1 focus-visible:ring-amber-500 focus-visible:outline-none font-mono"
+                          />
+                          <div className="flex items-center gap-2">
                             <button
                               type="button"
                               onClick={handleUnlockPinProtectedPqcKey}
-                              className="rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-bold text-white transition-all cursor-pointer"
+                              className="flex-1 rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-bold text-white transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none"
                             >
                               Unlock
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleCancelPinPrompt}
+                              className="rounded-xl border border-slate-700 bg-slate-900/80 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:outline-none"
+                            >
+                              Cancel
                             </button>
                           </div>
                         </div>
                       )}
 
                       {pqcError && (
-                        <AlertBanner as="p" className="text-[11px] text-rose-400 font-mono">
+                        <AlertBanner
+                          as="p"
+                          data-testid={`custodian-pqc-error-${custodianId}`}
+                          className="text-[11px] text-rose-400 font-mono"
+                        >
                           {pqcError}
                         </AlertBanner>
                       )}
@@ -1383,7 +1498,7 @@ export const CustodianCard: React.FC<CustodianCardProps> = ({
               )}
 
               {/* 5. OTP / Challenge */}
-              {selectedMethod === "otp" && (
+              {activeMethod === "otp" && (
                 <div className="flex gap-2">
                   <input
                     type="text"

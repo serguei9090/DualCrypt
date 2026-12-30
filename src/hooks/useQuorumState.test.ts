@@ -4,7 +4,14 @@ import {
   loadCryptoDefaults,
   saveCryptoDefaults,
 } from "../lib/cryptoDefaultsStore";
-import { MAX_QUORUM_VALUE, MIN_QUORUM_VALUE, resolveInitialQuorumState } from "./useQuorumState";
+import {
+  applyCredentialSubmission,
+  clearStagedPinKeyFileOnCustodians,
+  MAX_QUORUM_VALUE,
+  MIN_QUORUM_VALUE,
+  resolveInitialQuorumState,
+  stagePinKeyFileOnCustodians,
+} from "./useQuorumState";
 
 class MemoryStorage implements Storage {
   private store = new Map<string, string>();
@@ -111,5 +118,138 @@ describe("useQuorumState initialization", () => {
     expect(clampedLow.thresholdK).toBe(1);
     expect(clampedLow.totalN).toBe(1);
     expect(clampedLow.custodians).toHaveLength(1);
+  });
+});
+
+describe("useQuorumState PIN staging and credential validation", () => {
+  const makeDecryptCustodians = () => [
+    {
+      custodianId: 1,
+      label: "Alice",
+      authType: "keyfile" as const,
+      isVerified: false,
+    },
+    {
+      custodianId: 2,
+      label: "Bob",
+      authType: "keyfile" as const,
+      isVerified: false,
+    },
+    {
+      custodianId: 3,
+      label: "Carol",
+      authType: "postquantum" as const,
+      isVerified: false,
+    },
+  ];
+
+  it("rejects mismatched share ID or parsedCustodianId and leaves slot unverified", () => {
+    const initial = makeDecryptCustodians();
+
+    const mismatchedShare = applyCredentialSubmission(
+      initial,
+      {
+        custodianId: 2,
+        keyFileContent: JSON.stringify({ id: 1, data: [1, 2, 3] }),
+        authType: "keyfile",
+      },
+      true,
+    );
+    expect(mismatchedShare.accepted).toBe(false);
+    expect(mismatchedShare.custodians[1]?.isVerified).toBe(false);
+
+    const mismatchedParsedId = applyCredentialSubmission(
+      initial,
+      {
+        custodianId: 3,
+        pqcPrivateKeyBase64: "AAAA",
+        authType: "pqc",
+        parsedCustodianId: 2,
+      },
+      true,
+    );
+    expect(mismatchedParsedId.accepted).toBe(false);
+    expect(mismatchedParsedId.custodians[2]?.isVerified).toBe(false);
+
+    const malformedJson = applyCredentialSubmission(
+      initial,
+      {
+        custodianId: 2,
+        keyFileContent: "{not-json",
+        authType: "keyfile",
+      },
+      true,
+    );
+    expect(malformedJson.accepted).toBe(false);
+    expect(malformedJson.custodians[1]?.isVerified).toBe(false);
+  });
+
+  it("preserves expected slot authType on decrypt submissions and clears stagedPinKeyFile", () => {
+    const staged = stagePinKeyFileOnCustodians(makeDecryptCustodians(), 3, {
+      fileName: "carol_p3.pqc",
+      filePath: "/keys/carol_p3.pqc",
+      isPqc: true,
+      custodianId: 3,
+    });
+    expect(staged[2]?.stagedPinKeyFile?.fileName).toBe("carol_p3.pqc");
+
+    const submitted = applyCredentialSubmission(
+      staged,
+      {
+        custodianId: 3,
+        pqcPrivateKeyBase64: "cHFjLXByaXY=",
+        authType: "pqc",
+        parsedCustodianId: 3,
+      },
+      true,
+    );
+
+    expect(submitted.accepted).toBe(true);
+    expect(submitted.custodians[2]?.isVerified).toBe(true);
+    expect(submitted.custodians[2]?.authType).toBe("postquantum");
+    expect(submitted.custodians[2]?.stagedPinKeyFile).toBeUndefined();
+  });
+
+  it("stages and clears PIN keyfiles only on matching unverified slots", () => {
+    const base = makeDecryptCustodians();
+    base[0].isVerified = true;
+
+    // Ignored when staged.custodianId !== target custodianId
+    const mismatchStage = stagePinKeyFileOnCustodians(base, 2, {
+      fileName: "alice_p1.dkey",
+      filePath: "/keys/alice_p1.dkey",
+      isPqc: false,
+      custodianId: 1,
+    });
+    expect(mismatchStage[1]?.stagedPinKeyFile).toBeUndefined();
+
+    // Ignored when slot is already verified
+    const verifiedStage = stagePinKeyFileOnCustodians(base, 1, {
+      fileName: "alice_p1.dkey",
+      filePath: "/keys/alice_p1.dkey",
+      isPqc: false,
+      custodianId: 1,
+    });
+    expect(verifiedStage[0]?.stagedPinKeyFile).toBeUndefined();
+
+    // Stages on matching unverified slot
+    const staged = stagePinKeyFileOnCustodians(base, 2, {
+      fileName: "bob_p2.dkey",
+      filePath: "/keys/bob_p2.dkey",
+      rawContent: '{"version":2}',
+      isPqc: false,
+      custodianId: 2,
+    });
+    expect(staged[1]?.stagedPinKeyFile).toEqual({
+      fileName: "bob_p2.dkey",
+      filePath: "/keys/bob_p2.dkey",
+      rawContent: '{"version":2}',
+      isPqc: false,
+      custodianId: 2,
+    });
+
+    // Clears staged PIN keyfile
+    const cleared = clearStagedPinKeyFileOnCustodians(staged, 2);
+    expect(cleared[1]?.stagedPinKeyFile).toBeUndefined();
   });
 });
